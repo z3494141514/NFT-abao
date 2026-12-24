@@ -1051,9 +1051,11 @@ async function wlGrantAll(){
   try{
     const bt=$('connectBtn');
     if(bt)bt.onclick=async()=>{
-      showLoading('连接钱包中…');
-      try{await ensureSigner();toast('已连接 '+shortAddr(ACCOUNT),'ok');}catch(e){toast(parseErr(e),'err');}
-      hideLoading();
+      try{
+        toast('连接钱包中…','warn');
+        await ensureSigner();
+        toast('已连接 '+shortAddr(ACCOUNT),'ok');
+      }catch(e){toast(parseErr(e),'err');}
       refreshGate();refreshAll();
     };
   }catch(e){console.warn('connectBtn 绑定失败',e);}
