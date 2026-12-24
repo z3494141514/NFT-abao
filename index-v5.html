@@ -334,6 +334,8 @@ nav .ni.on{color:var(--pri)}
  * ================================================================== */
 const CONFIG={
   chainId:56,
+  chainIdHex:'0x38',
+  chainName:'BSC Mainnet',
   rpcUrls:'https://bsc-dataseed1.defibit.io,https://bsc-rpc.publicnode.com,https://bsc.drpc.org',
   explorer:'https://bscscan.com',
   contracts:{
@@ -397,10 +399,14 @@ function createReadProvider(providers){
       if(typeof current[prop]==='function'){
         return (...args)=>{
           const tryOne=async(prov,left)=>{
-            try{return await withTimeout(prov[prop].apply(prov,args));}
+            try{
+              const r=await withTimeout(prov[prop].apply(prov,args));
+              $('netBanner').style.display='none'; // 任一节点成功即恢复正常
+              return r;
+            }
             catch(e){
-              $('netBanner').style.display='block';
-              if(left>1){rotate();setTimeout(()=>{$('netBanner').style.display='none';},1200);return tryOne(current,left-1);}
+              if(left>1){rotate();return tryOne(current,left-1);} // 静默轮换（沿用旧版策略，不弹提示）
+              $('netBanner').style.display='block'; // 全部节点都失败才提示一次
               throw e;
             }
           };
@@ -518,17 +524,66 @@ async function waitReceipt(hash){
   }
   throw new Error('等待回执超时');
 }
+/* ================= 网络策略（沿用旧版） ================= */
+// 已在 BSC 直接放行：避免每次重连都弹「切换网络」确认（部分钱包每次都弹，误关就连接失败）
+async function switchChain(){
+  try{
+    const cid=await window.ethereum.request({method:'eth_chainId'});
+    if(cid===CONFIG.chainIdHex)return;
+  }catch(e){/* 读不到链 ID 就继续走切换流程 */}
+  try{
+    await window.ethereum.request({method:'wallet_switchEthereumChain',params:[{chainId:CONFIG.chainIdHex}]});
+  }catch(err){
+    if(err&&err.code===4902){
+      try{
+        await window.ethereum.request({
+          method:'wallet_addEthereumChain',
+          params:[{
+            chainId:CONFIG.chainIdHex,
+            chainName:CONFIG.chainName,
+            rpcUrls:(CONFIG.rpcUrls||'').split(',').map(s=>s.trim()).filter(Boolean),
+            nativeCurrency:{name:'BNB',symbol:'BNB',decimals:18}
+          }]
+        });
+      }catch(e2){toast('请手动在钱包中添加 BSC 主网','err');throw e2;}
+    }else{
+      toast('请切换到 BSC 主网后重试','err');
+      throw err;
+    }
+  }
+}
+
+/* 应用已连接账户：统一更新右上角状态 + 只读层 + 全量刷新（连接/自动恢复/账户切换共用） */
+async function applyConnected(a){
+  const w=new ethers.providers.Web3Provider(window.ethereum,'any');
+  provider=w;
+  signer=w.getSigner(a);
+  userAddress=a;
+  connEpoch++;
+  cardsAllCache=null;cardPageNo=1;lastRenderedPage=-1;_cardsRenderKey='';
+  setupReadLayer(w);
+  $('connectBtn').textContent=shortAddr(a);
+  $('connectBtn').classList.add('connected');
+  refreshAll();
+}
+function applyDisconnected(){
+  signer=null;provider=null;userAddress=null;connEpoch++;cacheGen++;
+  cardsAllCache=null;cardPageNo=1;lastRenderedPage=-1;_cardsRenderKey='';
+  $('connectBtn').textContent='连接';
+  $('connectBtn').classList.remove('connected');
+  setupReadLayer(new ethers.providers.JsonRpcProvider((CONFIG.rpcUrls||'').split(',')[0].trim()||'https://bsc-dataseed1.defibit.io',CONFIG.chainId));
+  refreshAll();
+}
+
 async function ensureSigner(){
   if(!window.ethereum)throw new Error('未检测到钱包，请用内置 DApp 浏览器的钱包打开');
   if(!signer){
+    await switchChain(); // 沿用旧版：先对齐 BSC 主网再要账户
     provider=new ethers.providers.Web3Provider(window.ethereum,'any');
     await provider.send('eth_requestAccounts',[]);
     signer=provider.getSigner();
-    userAddress=await signer.getAddress();
-    connEpoch++;
-    setupReadLayer(provider);
-    $('connectBtn').textContent=shortAddr(userAddress);$('connectBtn').classList.add('connected');
-    refreshAll();
+    const a=await signer.getAddress();
+    await applyConnected(a);
   }
   return signer;
 }
@@ -927,25 +982,20 @@ $('connectBtn').onclick=async()=>{try{await ensureSigner();}catch(e){toast(parse
 // 未连接时：纯公共节点只读层
 setupReadLayer(new ethers.providers.JsonRpcProvider((CONFIG.rpcUrls||'').split(',')[0].trim()||'https://bsc-dataseed1.defibit.io',CONFIG.chainId));
 if(window.ethereum){
-  const w=new ethers.providers.Web3Provider(window.ethereum,'any');
   window.ethereum.on('accountsChanged',(accs)=>{
-    if(accs&&accs[0]){
-      signer=w.getSigner();
-      signer.getAddress().then(a=>{
-        userAddress=a;connEpoch++;cardsAllCache=null;cardPageNo=1;lastRenderedPage=-1;_cardsRenderKey='';
-        setupReadLayer(w);
-        $('connectBtn').textContent=shortAddr(a);$('connectBtn').classList.add('connected');
-        refreshAll();
-      }).catch(()=>{});
-    }else{
-      signer=null;provider=null;userAddress=null;connEpoch++;cacheGen++;cardsAllCache=null;cardPageNo=1;lastRenderedPage=-1;_cardsRenderKey='';
-      $('connectBtn').textContent='连接';$('connectBtn').classList.remove('connected');
-      setupReadLayer(new ethers.providers.JsonRpcProvider((CONFIG.rpcUrls||'').split(',')[0].trim()||'https://bsc-dataseed1.defibit.io',CONFIG.chainId));
-      refreshAll();
-    }
+    if(accs&&accs[0])applyConnected(accs[0]).catch(()=>{});
+    else applyDisconnected();
   });
   window.ethereum.on('chainChanged',()=>location.reload());
+  // 静默自动连接：钱包已授权过就直接恢复状态（右上角即时更新）；未授权不弹窗、不打扰
+  window.ethereum.request({method:'eth_accounts'}).then(accs=>{
+    if(accs&&accs[0])applyConnected(accs[0]).catch(()=>{});
+  }).catch(()=>{});
 }
+usdtC.symbol().then(s=>{if(s)usdtSymbol=s;}).catch(()=>{});
+renderBuyModule();
+refreshAll();
+setInterval(()=>{if(!document.hidden)refreshAll();},15000);
 usdtC.symbol().then(s=>{if(s)usdtSymbol=s;}).catch(()=>{});
 renderBuyModule();
 refreshAll();
