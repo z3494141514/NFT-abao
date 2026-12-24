@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>NDX v5</title>
+<title>SLML</title>
 <style>
 :root{
   --bg:#f4f6fb; --card:#ffffff; --line:#e8edf6; --tx:#111827; --dim:#667085; --dim2:#98a2b3;
@@ -19,7 +19,7 @@ body{background:linear-gradient(180deg,#eef1f9 0%,var(--bg) 22%);color:var(--tx)
 
 header{position:sticky;top:0;z-index:50;backdrop-filter:blur(18px);background:rgba(244,246,251,.82);padding:14px 16px calc(10px + env(safe-area-inset-top));display:flex;align-items:center;gap:10px}
 .logo{display:flex;align-items:center;gap:9px;font-weight:800;font-size:17px}
-.logo .mark{width:32px;height:32px;border-radius:11px;background:var(--grad);display:flex;align-items:center;justify-content:center;color:#fff;font-size:15px;font-weight:800;box-shadow:0 6px 14px rgba(91,91,240,.4)}
+.logo .mark{width:32px;height:32px;border-radius:50%;background:var(--grad);display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;font-weight:800;letter-spacing:.5px;box-shadow:0 6px 14px rgba(91,91,240,.4);text-shadow:0 1px 2px rgba(0,0,0,.15)}
 .logo .sub{display:block;font-size:10px;font-weight:600;color:var(--dim);letter-spacing:.4px}
 #connectBtn{margin-left:auto;border:none;background:var(--grad);color:#fff;padding:10px 17px;border-radius:999px;font-weight:700;font-size:13px;cursor:pointer;box-shadow:0 6px 16px rgba(91,91,240,.35);white-space:nowrap}
 #connectBtn.connected{background:#fff;color:var(--pri);border:1px solid var(--line);box-shadow:var(--shadow-sm)}
@@ -196,7 +196,7 @@ nav .ni.on{color:var(--pri)}
 </head>
 <body>
 <header>
-  <div class="logo"><span class="mark">N</span><span>NDX<span class="sub">持有即得 · 每秒释放</span></span></div>
+  <div class="logo"><span class="mark">SL</span><span>SLML<span class="sub">持有即得 · 每秒释放</span></span></div>
   <button id="connectBtn">连接</button>
 </header>
 <div id="netBanner">网络不稳定，正在自动切换节点…</div>
@@ -212,7 +212,7 @@ nav .ni.on{color:var(--pri)}
       <div class="s">每笔买入 48.5% 即时到账 + 48.5% 配比进池，再送 <b>2 倍配额</b>——先持有，先受益</div>
       <div class="hero-amount">
         <div class="hero-label">可领取释放</div>
-        <div class="hero-num-row"><span class="hero-num num" id="hd_claimable">—</span><span class="hero-unit">枚 NDX</span></div>
+        <div class="hero-num-row"><span class="hero-num num" id="hd_claimable">—</span><span class="hero-unit">枚 SLML</span></div>
       </div>
       <button class="btn-hero" id="q_claim" onclick="ipSet('claimQuota',[])">立即领取 <span>→</span></button>
       <div class="row2">
@@ -224,7 +224,7 @@ nav .ni.on{color:var(--pri)}
       <h2><span class="ic">✦</span> 配额明细</h2>
       <div class="engine">
         <div class="engine-k">剩余配额</div>
-        <div class="engine-v-row"><span class="engine-v num" id="q_remain">—</span><span class="engine-u">枚 NDX</span></div>
+        <div class="engine-v-row"><span class="engine-v num" id="q_remain">—</span><span class="engine-u">枚 SLML</span></div>
         <div class="engine-hint">每天按剩余约 1% 持续释放 · 卖出不扣已释放</div>
       </div>
       <div class="today-strip">
@@ -241,9 +241,9 @@ nav .ni.on{color:var(--pri)}
       <h2><span class="ic">📌</span> 标记金额</h2>
       <div class="engine">
         <div class="engine-k">买入直接到账的 48.5%</div>
-        <div class="engine-v-row"><span class="engine-v num" id="q_marked">—</span><span class="engine-u">枚 NDX</span></div>
+        <div class="engine-v-row"><span class="engine-v num" id="q_marked">—</span><span class="engine-u">枚 SLML</span></div>
       </div>
-      <div class="hint" style="margin-top:10px">卖出或转出触及标记部分时，按 1:2 扣减剩余买币配额（卡牌配额与已释放部分不扣）。</div>
+      <div class="hint" style="margin-top:10px">卖出或转出触及标记部分时，按 1:2 扣减剩余买币配额。</div>
     </div>
     <div class="card" id="q_plan_card" style="display:none">
       <h2><span class="ic">✦</span> 计划领取<span class="tail">领取为币</span></h2>
@@ -327,7 +327,7 @@ nav .ni.on{color:var(--pri)}
 <script>
 'use strict';
 /* ==================================================================
- * NDX v5 用户端（手机优先）
+ * SLML 用户端（手机优先）
  * 复用老版：只读网络层（钱包优先+公共节点串行轮换+超时重试）、
  *           翻卡大卡面、渲染键防重绘、原地更新、全量缓存、竞态防护
  * 部署时把下方 CONFIG.contracts 的地址替换为真实部署地址
@@ -703,10 +703,10 @@ function cardRowHtml(r){
   return `
     <div class="nft-card${r.active?'':' exited'}" data-token="${r.tokenId.toString()}">
       <span class="nft-glow"></span>
-      <span class="nft-watermark">NDX</span>
+      <span class="nft-watermark">SLML</span>
       <div class="nft-top">
         <div class="nft-id-wrap">
-          <span class="nft-id-no">NDX 卡</span>
+          <span class="nft-id-no">SLML 卡</span>
           <span class="nft-id-label">持有人专属</span>
           <div class="nft-badge-row">${!r.active?'<span class="badge badge-exited">已出局</span>':(launchedNow?'<span class="badge badge-active">在线</span>':'<span class="badge badge-wait">待开盘</span>')}<span class="nft-cycle"><svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg>2 倍出局 · 1000U</span></div>
         </div>
@@ -972,7 +972,11 @@ async function refreshCards(){
   renderBuyModule();
   const btn=$('c_buy_btn');
   btn.disabled=isPreMode?(!pr||pr.isZero()):(lw||!launchedNow);
-  $('c_buy_note').textContent=isPreMode?((!pr||pr.isZero())?'开盘前 20 张已售罄':'开盘前卡可买（开启交易后停售）'):(!launchedNow?'尚未开盘，暂不可买':(lw?'开盘后卡：等待开盘保护期结束（约 3 分钟）':'开盘后卡可买（须已绑定上级）'));
+  const cfgMissing = pr===null || po===null || trading===null;
+  $('c_buy_note').textContent=cfgMissing
+    ?'正在读取合约状态…'
+    :(isPreMode?((pr.isZero())?'开盘前 20 张已售罄':'开盘前卡可买（开启交易后停售）')
+      :(!launchedNow?'尚未开盘，暂不可买':(lw?'开盘后卡：等待开盘保护期结束（约 3 分钟）':'开盘后卡可买（须已绑定上级）')));
   loadCards();
 }
 
