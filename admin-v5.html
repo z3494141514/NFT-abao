@@ -376,7 +376,7 @@ window.addEventListener('unhandledrejection',function(ev){
 </div>
 <div id="toastBox"></div>
 
-<script src="./ethers.lite.min.js"></script>
+<script src="./ethers.umd.min.js"></script>
 <script>window.ethers||document.write('<script src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js"><\/script>')</script>
 <script>
 'use strict';
@@ -452,7 +452,8 @@ oracle:[
  'function minLiquidityWei() view returns (uint256)','function configLocked() view returns (bool)'
 ]};
 const ZERO32='0x'+'0'.repeat(64); // DEFAULT_ADMIN_ROLE
-const ROLE_MINTER=ethers.utils.id('MINTER_ROLE');
+// MINTER_ROLE 硬编码（keccak256("MINTER_ROLE")）：不依赖 ethers.utils.id，精简版 ethers 缺失也不炸
+const ROLE_MINTER='0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6';
 
 /* ================= 基础工具 ================= */
 let PROVIDER=null,SIGNER=null,ACCOUNT=null;
