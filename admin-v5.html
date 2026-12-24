@@ -134,6 +134,11 @@ summary{cursor:pointer;color:var(--dim)}
         <button class="btn warn" onclick="poolUpdateCore()">pool.updateCore 修正池核（token/usdt/router/nft/sale 用配置地址）</button>
         <span class="hint">⚠️ 关键步：池构造时 sale 是占位地址，不修正则预售激活卡牌全部回滚</span>
       </div>
+      <div class="row" style="margin-top:8px">
+        <input id="w_ipsale" placeholder="销售合约地址（IP.setSale）">
+        <button class="btn warn" onclick="ipSet('setSale',[val('w_ipsale')])">IP.setSale 授权销售合约</button>
+        <span class="hint">⚠️ P0：漏了这步，买卡 grantCardQuota 全部回滚「IP: only sale」</span>
+      </div>
     </div>
     <div class="card"><h2>交易对与预言机</h2>
       <div class="grid">
@@ -382,7 +387,7 @@ token:[
 ip:[
  'function adminWithdraw(address,uint256)','function adminGrantQuota(address,uint256)','function adminGrantQuotaBatch(address[],uint256[])',
  'function adminGrantPlan(address,uint256,uint256,uint256,uint256)','function adminGrantPlanBatch(address[],uint256[],uint256[],uint256[],uint256[])',
- 'function adminSweepQuota(address,address)','function setSale(address)','function owner() view returns (address)',
+ 'function adminSweepQuota(address,address)','function setSale(address)','function owner() view returns (address)','function sale() view returns (address)',
  'function quotaOf(address) view returns (uint256,uint256)','function claimableOf(address) view returns (uint256)',
  'function releasedOwed(address) view returns (uint256)','function reserveTokens() view returns (uint256)',
  'function planCountOf(address) view returns (uint256)','function claimablePlansOf(address) view returns (uint256)'
@@ -449,15 +454,16 @@ function parseErr(e){
   return (m||'交易失败').slice(0,180);
 }
 async function ensureSigner(){
-  if(!window.ethereum)throw new Error('未检测到钱包插件');
+  if(!window.ethereum)throw new Error('未检测到钱包：请用 TokenPocket 等 DApp 浏览器打开，或在浏览器安装钱包插件');
   if(!SIGNER){
     const p=new ethers.providers.Web3Provider(window.ethereum,CONFIG.chainId);
-    const cid=await p.send('eth_chainId',[]);
+    const withTimeout=pr=>Promise.race([pr,new Promise((_,rej)=>setTimeout(()=>rej(new Error('钱包无响应：请解锁钱包并确认弹窗后重试')),30000))]);
+    const cid=await withTimeout(p.send('eth_chainId',[]));
     if(parseInt(cid,16)!==CONFIG.chainId){
-      try{await window.ethereum.request({method:'wallet_switchEthereumChain',params:[{chainId:'0x'+CONFIG.chainId.toString(16)}]});}
+      try{await withTimeout(window.ethereum.request({method:'wallet_switchEthereumChain',params:[{chainId:'0x'+CONFIG.chainId.toString(16)}]}));}
       catch(err){throw new Error('请手动将钱包切换到 BSC（chainId 56）');}
     }
-    await p.send('eth_requestAccounts',[]);
+    await withTimeout(p.send('eth_requestAccounts',[]));
     SIGNER=p.getSigner();ACCOUNT=await SIGNER.getAddress();PROVIDER=p;
     $('connectBtn').textContent=shortAddr(ACCOUNT);$('connectBtn').classList.add('connected');
   }
@@ -825,10 +831,11 @@ async function refreshWizard(manual){
   add('销售合约已接线（sale）', eq(saleRef,C.sale)?'ok':'bad',
     eq(saleRef,C.sale)?shortAddr(saleRef):('当前 '+(saleRef?shortAddr(saleRef):'未设置')+' ≠ 配置的销售合约：预售加池豁免与白名单自动登记会失效'));
 
-  /* 8-9 销售 ↔ 池 ↔ NFT 互认 */
+  /* 8-9 销售 ↔ 池 ↔ NFT 互认（含 IP.setSale 授权） */
   const sTok=await callSafe(saleC,'token'), sNft=await callSafe(saleC,'nft'), sPool=await callSafe(saleC,'pool');
   const pSale=await callSafe(poolC,'sale');
   const pTok=await callSafe(poolC,'token'), pUsdt=await callSafe(poolC,'usdt'), pNft=await callSafe(poolC,'nft'), pRouter=await callSafe(poolC,'router');
+  const iSale=await callSafe(ipC,'sale');
   const wrong=[];
   if(!eq(sTok,C.token)) wrong.push('sale.token');
   if(!eq(sNft,C.nft)) wrong.push('sale.nft');
@@ -840,6 +847,8 @@ async function refreshWizard(manual){
   if(!pRouter||isZeroAddr(pRouter)) wrong.push('pool.router');
   add('销售 / 分红池 五核心地址互认', wrong.length?'bad':'ok',
     wrong.length?('不一致：'+wrong.join('、')+'（错一个就整条链路停摆）'):'sale↔token/nft/pool、pool↔sale 全部一致');
+  add('激励池已授权销售合约（IP.setSale）', eq(iSale,C.sale)?'ok':'bad',
+    eq(iSale,C.sale)?shortAddr(iSale):('当前 '+(iSale&&!isZeroAddr(iSale)?shortAddr(iSale):'未设置')+' ≠ 配置的销售合约：买卡 grantCardQuota 全部回滚「IP: only sale」（P0，部署脚本 7b 步）'));
 
   /* 10 预言机接线 + 报价就绪 + 流动性门槛 */
   const oa=await callSafe(tokenC,'oracle');
@@ -979,17 +988,27 @@ async function wizLockAll(){
 
 /* ================= 管理员门槛（沿用旧版：非管理员钱包看不到后台管理面板） ================= */
 let isAdminNow=false;
+function cfgReady(){
+  const c=CONFIG.contracts||{};
+  return ['token','ip','pool','sale','nft','oracle'].every(k=>c[k]&&ethers.utils.isAddress(c[k]));
+}
 async function refreshGate(){
-  try{
-    let ok=false;
-    if(ACCOUNT&&tokenC){try{ok=(await tokenC.hasRole(ZERO32,ACCOUNT))===true;}catch(e){}}
-    isAdminNow=ok;
-  }catch(e){isAdminNow=false;}
   const connected=!!ACCOUNT;
-  const showAll=connected&&isAdminNow;
-  const showCfg=!connected; // 未连接时允许先录入合约地址（地址是验证管理员的前提）
+  const ready=cfgReady();
+  let isAdm=false;
+  if(connected&&ready&&tokenC){try{isAdm=(await tokenC.hasRole(ZERO32,ACCOUNT))===true;}catch(e){}}
+  isAdminNow=isAdm;
   const em=$('adminEmpty'),tb=$('tabs'),cb=$('configbox');
-  if(em)em.style.display=(connected&&!isAdminNow)?'block':'none';
+  if(em){
+    em.style.display=(connected&&ready&&!isAdm)?'block':'none';
+    em.textContent=!connected
+      ?'连接管理员钱包后显示管理面板'
+      :(!ready
+        ?'已连接钱包，但合约地址尚未配置 —— 请在下方配置框填写真实部署地址后点「保存配置并重载」'
+        :'当前钱包不是管理员（Token DEFAULT_ADMIN_ROLE 校验未通过），无法查看管理面板');
+  }
+  const showAll=connected&&ready&&isAdm;
+  const showCfg=!connected||!ready; // 未连接 / 未配置地址时允许先录地址（地址是验证管理员的前提）
   if(tb)tb.style.display=showAll?'':'none';
   if(cb)cb.style.display=(showAll||showCfg)?'':'none';
   if(!showAll)document.querySelectorAll('.sec').forEach(s=>s.classList.remove('active'));
@@ -1021,7 +1040,12 @@ async function wlGrantAll(){
 (function init(){
   try{
     const bt=$('connectBtn');
-    if(bt)bt.onclick=async()=>{try{await ensureSigner();refreshGate();refreshAll();}catch(e){toast(parseErr(e),'err');}};
+    if(bt)bt.onclick=async()=>{
+      showLoading('连接钱包中…');
+      try{await ensureSigner();toast('已连接 '+shortAddr(ACCOUNT),'ok');}catch(e){toast(parseErr(e),'err');}
+      hideLoading();
+      refreshGate();refreshAll();
+    };
   }catch(e){console.warn('connectBtn 绑定失败',e);}
   try{
     $('cfg_token').value=CONFIG.contracts.token||'';$('cfg_ip').value=CONFIG.contracts.ip||'';$('cfg_pool').value=CONFIG.contracts.pool||'';
