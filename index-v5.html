@@ -196,7 +196,7 @@ nav .ni.on{color:var(--pri)}
 </head>
 <body>
 <header>
-  <div class="logo"><span class="mark">SL</span><span>SLML<span class="sub">持有即得 · 每秒释放</span></span></div>
+  <div class="logo"><span class="mark">SL</span><span>SLML<span class="sub">持有即得 · 每秒释放 · v1.6</span></span></div>
   <button id="connectBtn">连接</button>
 </header>
 <div id="netBanner">网络不稳定，正在自动切换节点…</div>
@@ -985,7 +985,38 @@ async function refreshAll(){
   const trading=await callSafe(tokenC,'tradingEnabled');
   if(trading!==null)isPreMode=!trading;
   if(userAddress){await refreshQuota();await refreshCards();}
+  else{syncClaimAnim(null);}
 }
+/* ================= 可领取数字丝滑动画 =================
+ * 链上 15s 拍一次快照；本地每 200ms 按上一段释放速率外推+指数趋近，
+ * 视觉上每秒平滑滚动，快照到达时自动纠偏（领取骤降会直接重置） */
+const claimAnim={v:null,t:0,prev:null,pt:0,disp:null};
+function syncClaimAnim(v){
+  const now=Date.now();
+  if(v===null){claimAnim.v=null;claimAnim.t=0;claimAnim.prev=null;claimAnim.pt=0;claimAnim.disp=null;$('hd_claimable').textContent='—';return;}
+  if(claimAnim.v===null||v<claimAnim.v-1e-9){ // 首次 / 领取后骤降：直接重置，不插值
+    claimAnim.prev=null;claimAnim.pt=0;claimAnim.v=v;claimAnim.t=now;claimAnim.disp=v;
+  }else{
+    claimAnim.prev=claimAnim.v;claimAnim.pt=claimAnim.t;claimAnim.v=v;claimAnim.t=now;
+  }
+  if(claimAnim.disp===null)claimAnim.disp=v;
+}
+function claimAnimStep(){
+  const a=claimAnim;
+  if(a.v===null||a.disp===null)return;
+  const now=Date.now();
+  let target;
+  if(a.prev===null||a.pt===0){target=a.v;}
+  else{
+    const rate=(a.v-a.prev)/Math.max(1,a.t-a.pt); // 枚/ms
+    target=a.v+rate*Math.max(0,now-a.t);          // 快照后按上一段速率外推，等下一张快照纠偏
+  }
+  const diff=target-a.disp;
+  if(Math.abs(diff)<1e-12)a.disp=target;
+  else a.disp+=diff*0.3; // 指数趋近：200ms 一步走 30%，平滑无跳变
+  $('hd_claimable').textContent=a.disp.toFixed(6);
+}
+setInterval(claimAnimStep,200);
 async function refreshQuota(){
   const addr=userAddress,epoch=connEpoch;
   const q=await callSafe(ipC,'quotaOf',addr);
@@ -996,7 +1027,7 @@ async function refreshQuota(){
   if(epoch!==connEpoch||addr!==userAddress)return;
   const remain=q?q[0].add(q[1]):null;
   const today=remain?remain.div(100):null;
-  $('hd_claimable').textContent=cl?fmt(cl):'—';
+  syncClaimAnim(cl?Number(ethers.utils.formatUnits(cl,18)):null); // 喂给丝滑动画，不再直接写死
   $('q_claimed').textContent=claimed?fmt(claimed):'—';
   $('q_marked').textContent=mb?fmt(mb):'0';
   $('q_granted').textContent=granted?fmt(granted):'—';
