@@ -134,6 +134,9 @@ window.addEventListener('unhandledrejection',function(ev){
 
   <!-- 接线 -->
   <div class="sec" data-sec="wiring">
+    <div class="card"><h2>接线状态（链上实时核对 · 输入框只作填值用，做没做以这里为准）</h2>
+      <div class="grid" id="wire_stat"><div class="kv">读取中…</div></div>
+    </div>
     <div class="card"><h2>核心地址接线（开盘前）</h2>
       <div class="grid">
         <div><label>setDividendPool 分红池</label><input id="w_pool"></div>
@@ -529,7 +532,7 @@ async function exec(label,contract,method,args){
     toast(label+' · 已广播 '+shortAddr(tx.hash),'ok');
     const rc=await tx.wait();
     toast(label+' · '+(rc.status===1?'成功':'回滚')+' '+shortAddr(tx.hash)+(rc.status===1?' | '+txLink(tx.hash):''),rc.status===1?'ok':'err');
-    refreshAll();refreshFlow();
+    refreshAll();refreshFlow();refreshWiring();
     return rc.status===1;
   }catch(e){toast(label+' · '+parseErr(e),'err');return false;}
   finally{busy=false;}
@@ -595,6 +598,7 @@ function initTabs(){
       if(id==='overview')refreshAll();
       if(id==='launch'){refreshAll();refreshWizard(false);}
       if(id==='flow')refreshFlow();
+      if(id==='wiring')refreshWiring();
     };
     t.appendChild(b);
   });
@@ -783,6 +787,48 @@ function renderStep(it){
   const ic=it.st==='ok'?'✓':it.st==='bad'?'✗':'!';
   return '<div class="wiz-item '+it.st+'"><span class="ic">'+ic+'</span><span><span class="lb">'+it.name+'</span>'+(it.hint?'<div class="ht">'+it.hint+'</div>':'')+(it.action?'<div class="row" style="margin-top:6px">'+it.action+'</div>':'')+'</span></div>';
 }
+/* ================= 接线页：输入框预填 + 链上状态核对 ================= */
+async function refreshWiring(){
+  try{
+    const C=CONFIG.contracts;
+    const eq=(a,b)=>!!a&&!!b&&String(a).toLowerCase()===String(b).toLowerCase();
+    // ① 从配置预填（来源 = 配置框，永不丢）
+    $('w_pool').value=C.pool||'';$('w_ip').value=C.ip||'';$('w_sale').value=C.sale||'';
+    $('w_quote').value=C.usdt||'';$('w_ipsale').value=C.sale||'';$('w_oracle').value=C.oracle||'';
+    // ② 链上真值预填（配置里没有的项）
+    const owv=await callSafe(tokenC,'opsWallet');
+    if(owv&&!isZeroAddr(owv))$('w_ops').value=owv;
+    const pa=await callSafe(saleC,'pairAddress');
+    if(pa&&!isZeroAddr(pa))$('w_lp').value=pa;
+    // ③ 状态核对（全部链上读，做没做一目了然）
+    const dp=await callSafe(tokenC,'dividendPool'), ipa=await callSafe(tokenC,'incentivePool'),
+          sr=await callSafe(tokenC,'sale'), qt=await callSafe(tokenC,'quoteToken'),
+          oa=await callSafe(tokenC,'oracle'), lpInfo=await callSafe(tokenC,'getLpPairInfo');
+    const pSale=await callSafe(poolC,'sale'), pTok=await callSafe(poolC,'token'), pUsdt=await callSafe(poolC,'usdt'),
+          pNft=await callSafe(poolC,'nft'), pRouter=await callSafe(poolC,'router');
+    const ipSale=await callSafe(ipC,'sale');
+    const nftSale=await callSafe(nftC,'hasRole',ROLE_MINTER,C.sale);
+    const nftAdmin=ACCOUNT?await callSafe(nftC,'hasRole',ROLE_MINTER,ACCOUNT):null;
+    const rows=[];
+    const push=(k,ok,v)=>{rows.push('<div class="kv"><div class="k">'+k+'</div><div class="v mono">'+(ok?'✅ ':'❌ ')+v+'</div></div>');};
+    push('① 分红池 dividendPool',eq(dp,C.pool),dp&&!isZeroAddr(dp)?shortAddr(dp):'未设置');
+    push('② 激励池 incentivePool',eq(ipa,C.ip),ipa&&!isZeroAddr(ipa)?shortAddr(ipa):'未设置');
+    push('③ 运营钱包 opsWallet',!!owv&&!isZeroAddr(owv),owv&&!isZeroAddr(owv)?shortAddr(owv):'未设置');
+    push('④ 销售合约 sale',eq(sr,C.sale),sr&&!isZeroAddr(sr)?shortAddr(sr):'未设置');
+    push('⑤ 计价资产 quoteToken',eq(qt,C.usdt),qt&&!isZeroAddr(qt)?shortAddr(qt):'未设置');
+    push('⑥ 预言机 oracle',eq(oa,C.oracle),oa&&!isZeroAddr(oa)?shortAddr(oa):'未设置');
+    const lpOk=!!lpInfo&&lpInfo[1]===true;
+    push('⑦ 主交易对 setLpPair',lpOk,lpOk?shortAddr(lpInfo[0])+' · 锁至 '+new Date(lpInfo[2].toNumber()*1000).toLocaleString():'未登记');
+    const coreOk=eq(pSale,C.sale)&&eq(pTok,C.token)&&eq(pUsdt,C.usdt)&&eq(pNft,C.nft)&&!!pRouter&&!isZeroAddr(pRouter);
+    push('⑧ 池核修正 pool.updateCore',coreOk,coreOk?'sale='+shortAddr(pSale):(pSale?'sale='+shortAddr(pSale)+'（仍是占位）':'读取失败'));
+    push('⑨ IP.setSale 授权',eq(ipSale,C.sale),ipSale&&!isZeroAddr(ipSale)?shortAddr(ipSale):'未授权');
+    push('⑩ NFT 铸币权 MINTER',!!nftSale&&!nftAdmin,
+      'Sale '+(nftSale?'持有 ✅':'未持有 ❌')+' · 管理员 '+(nftAdmin===null?'（未连接钱包）':(nftAdmin?'仍持有 ❌ 应撤销':'已撤销 ✅')));
+    $('wire_stat').innerHTML=rows.join('');
+  }catch(e){/* 静默：节点临时失败不打断页面 */}
+}
+
+/* ================= 部署流程向导 ================= */
 async function refreshFlow(){
   const C=CONFIG.contracts;
   const steps=[];
@@ -1144,6 +1190,7 @@ async function wlGrantAll(){
   }catch(e){console.warn('配置回填失败',e);}
   try{initTabs();}catch(e){console.warn('initTabs 失败',e);}
   try{initProvider();}catch(e){console.warn('initProvider 失败',e);}
+  try{refreshWiring();}catch(e){console.warn('refreshWiring 失败',e);}
   if(window.ethereum){
     window.ethereum.on('accountsChanged',(accs)=>{
       if(accs&&accs[0]){
