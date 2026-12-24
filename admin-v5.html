@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NDX v5 管理后台</title>
+<title>SLML 管理后台</title>
 <style>
 :root{--bg:#0b0f17;--card:#131a26;--line:#243044;--tx:#e6edf5;--dim:#8b98ad;--acc:#3b82f6;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -74,7 +74,7 @@ window.addEventListener('unhandledrejection',function(ev){
 });
 </script>
 <header>
-  <h1>NDX v5 管理后台</h1><span class="badge">六合约 · BSC · v1.5</span>
+  <h1>SLML 管理后台</h1><span class="badge">六合约 · BSC · v1.5</span>
   <button id="connectBtn">连接钱包</button>
 </header>
 <div class="wrap">
@@ -339,6 +339,19 @@ window.addEventListener('unhandledrejection',function(ev){
         <button class="btn dim" onclick="saleSet('withdrawTokenReserve',[val('s_to')])">提代币储备</button>
       </div>
     </div>
+    <div class="card"><h2>🧪 10U 测试卡管理（测试部署专用，生产删除）</h2>
+      <div class="row">
+        <span class="hint">开关状态：</span><b id="tc_open">—</b>
+        <span class="hint">预售测试卡：</span><b id="tc_pre">—</b>
+        <span class="hint">开盘后测试卡：</span><b id="tc_post">—</b>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" onclick="saleSet('setTestPostOpen',[true])">打开开盘后测试卡</button>
+        <button class="btn warn" onclick="saleSet('setTestPostOpen',[false])">关闭开盘后测试卡</button>
+        <button class="btn" onclick="adminBuyTestCard()">后台代买 10U 预售测试卡（管理员钱包）</button>
+      </div>
+      <div class="hint" style="margin-top:8px">预售测试卡仅开盘前可买（tradingEnabled 后自动失效）；开盘后测试卡需已开盘+窗口已过+买家已绑上级，测完点「关闭」立即停售。</div>
+    </div>
     <div class="card"><h2>NFT 合约</h2>
       <div class="row">
         <input id="n_id" placeholder="卡 ID">
@@ -381,7 +394,7 @@ window.addEventListener('unhandledrejection',function(ev){
 <script>
 'use strict';
 /* ================= 配置 ================= */
-const LS_KEY='ndx5admin_v1';
+const LS_KEY='slml5admin_v1';
 const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed1.defibit.io,https://bsc-rpc.publicnode.com,https://bsc.drpc.org',explorer:'https://bscscan.com',contracts:{token:'',ip:'',pool:'',sale:'',nft:'',oracle:'',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'}};
 let CONFIG=Object.assign({},DEFAULT_CFG);
 try{CONFIG=Object.assign(CONFIG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'))}catch(e){}
@@ -438,7 +451,9 @@ sale:[
  'function baseURI() view returns (string)',
  'function launched() view returns (bool)','function preLaunchSold() view returns (uint256)','function postLaunchSold() view returns (uint256)',
  'function preLaunchRemaining() view returns (uint256)','function postLaunchRemaining() view returns (uint256)','function tokenReserve() view returns (uint256)',
- 'function pairAddress() view returns (address)','function coreLocked() view returns (bool)','function paused() view returns (bool)'
+ 'function pairAddress() view returns (address)','function coreLocked() view returns (bool)','function paused() view returns (bool)',
+ 'function mintTestCard10()','function mintTestCard10Post()','function setTestPostOpen(bool)',
+ 'function testPostOpen() view returns (bool)','function testCardSold() view returns (uint256)','function testPostSold() view returns (uint256)'
 ],
 nft:[
  'function adminBurn(uint256)','function pause()','function unpause()','function setTokenURI(uint256,string)',
@@ -450,6 +465,10 @@ oracle:[
  'function setConfig(address,address,address)','function setMinLiquidity(uint256)','function lockConfig()','function poke()',
  'function owner() view returns (address)','function getPriceData() view returns (uint256,uint256,uint256,uint256)',
  'function minLiquidityWei() view returns (uint256)','function configLocked() view returns (bool)'
+],
+usdt:[
+ 'function approve(address,uint256) returns (bool)','function allowance(address,address) view returns (uint256)',
+ 'function balanceOf(address) view returns (uint256)'
 ]};
 const ZERO32='0x'+'0'.repeat(64); // DEFAULT_ADMIN_ROLE
 // MINTER_ROLE 硬编码（keccak256("MINTER_ROLE")）：不依赖 ethers.utils.id，精简版 ethers 缺失也不炸
@@ -457,7 +476,7 @@ const ROLE_MINTER='0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8
 
 /* ================= 基础工具 ================= */
 let PROVIDER=null,SIGNER=null,ACCOUNT=null;
-let tokenC,ipC,poolC,saleC,nftC,oracleC;
+let tokenC,ipC,poolC,saleC,nftC,oracleC,usdtC;
 function toast(msg,type){const t=document.createElement('div');t.className='toast '+(type||'');t.textContent=msg;$('toastBox').appendChild(t);setTimeout(()=>t.remove(),6000);}
 function shortAddr(a){return a?a.slice(0,6)+'…'+a.slice(-4):'—';}
 function fmt(v,dec){if(v===null||v===undefined)return '—';return ethers.utils.formatUnits(v,dec==null?18:dec);}
@@ -524,6 +543,36 @@ function nftSet(m,a){exec('NFT.'+m,nftC,m,a);}
 function oracleSet(m,a){exec('Oracle.'+m,oracleC,m,a);}
 async function callSafe(c,m,...a){try{return await c[m](...a);}catch(e){return null;}}
 
+/* ================= 10U 测试卡（测试部署专用，生产删除） ================= */
+async function adminBuyTestCard(){
+  if(busy){toast('有交易正在处理中，请稍候','warn');return false;}
+  if(!confirm('将用管理员钱包购买 10U 预售测试卡（10 USDT + gas），确认？'))return false;
+  try{
+    busy=true;
+    await ensureSigner();
+    const ten=ethers.utils.parseUnits('10',18);
+    const me=ACCOUNT;
+    const allowance=await usdtC.allowance(me,CONFIG.contracts.sale);
+    if(allowance.lt(ten)){
+      const ap=await usdtC.connect(SIGNER).approve(CONFIG.contracts.sale,ethers.constants.MaxUint256);
+      toast('10U 测试卡 · USDT 授权已广播 '+shortAddr(ap.hash),'ok');
+      await ap.wait();
+    }
+    const c=saleC.connect(SIGNER);
+    let gasL=null;
+    try{gasL=await c.estimateGas.mintTestCard10();}catch(e){const m=parseErr(e);toast('10U 测试卡 · 预检失败：'+m,'err');return false;}
+    const gp=await PROVIDER.getGasPrice();
+    const gasP=gp.mul(120).div(100);
+    const tx=await c.mintTestCard10({gasLimit:gasL.mul(130).div(100),gasPrice:gasP});
+    toast('10U 测试卡 · 已广播 '+shortAddr(tx.hash),'ok');
+    const rc=await tx.wait();
+    toast('10U 测试卡 · '+(rc.status===1?'成功':'回滚')+' '+shortAddr(tx.hash)+(rc.status===1?' | '+txLink(tx.hash):''),rc.status===1?'ok':'err');
+    refreshAll();
+    return rc.status===1;
+  }catch(e){toast('10U 测试卡 · '+parseErr(e),'err');return false;}
+  finally{busy=false;}
+}
+
 /* ================= 配置读写 ================= */
 function saveConfig(){
   CONFIG.contracts.token=val('cfg_token');CONFIG.contracts.ip=val('cfg_ip');CONFIG.contracts.pool=val('cfg_pool');
@@ -551,7 +600,7 @@ function initTabs(){
   });
   document.querySelector('.sec[data-sec="flow"]').classList.add('active');
 }
-function initProvider(){
+  function initProvider(){
   const urls=(CONFIG.rpcUrls||'').split(',').map(s=>s.trim()).filter(Boolean);
   const rp=urls.length?urls:['https://bsc-dataseed1.defibit.io'];
   PROVIDER=new ethers.providers.FallbackProvider(rp.map(u=>new ethers.providers.JsonRpcProvider(u,CONFIG.chainId)),1);
@@ -561,6 +610,7 @@ function initProvider(){
   saleC=new ethers.Contract(CONFIG.contracts.sale,ABI.sale,PROVIDER);
   nftC=new ethers.Contract(CONFIG.contracts.nft,ABI.nft,PROVIDER);
   oracleC=new ethers.Contract(CONFIG.contracts.oracle,ABI.oracle,PROVIDER);
+  usdtC=new ethers.Contract(CONFIG.contracts.usdt,ABI.usdt,PROVIDER);
 }
 function kv(k,v){return '<div class="kv"><div class="k">'+k+'</div><div class="v mono">'+v+'</div></div>';}
 
@@ -587,6 +637,11 @@ async function refreshAll(){
   sys.push(kv('销售开盘',sl===null?'—':(sl?'✅':'❌')));
   sys.push(kv('开盘前剩余/开盘后名额',(pr&&po)?pr.toString()+' / '+po.toString():'—'));
   $('ov_sys').innerHTML=sys.join('');
+
+  const tpo=await callSafe(saleC,'testPostOpen');const tcs=await callSafe(saleC,'testCardSold');const tps=await callSafe(saleC,'testPostSold');
+  $('tc_open').textContent=tpo===null?'—':(tpo?'🟢 开':'🔴 关');
+  $('tc_pre').textContent=tcs===null?'—':tcs.toString();
+  $('tc_post').textContent=tps===null?'—':tps.toString();
 
   const auth=[];
   const tOwner=await callSafe(tokenC,'hasRole',ZERO32,ACCOUNT||ethers.constants.AddressZero);

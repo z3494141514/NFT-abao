@@ -287,6 +287,20 @@ nav .ni.on{color:var(--pri)}
       <button class="btn gold" id="c_buy_btn" style="margin-top:14px" onclick="buyCard()">购买</button>
       <div class="hint" id="c_buy_note">—</div>
     </div>
+    <div class="card" id="test_pre_card" style="display:none">
+      <h2><span class="ic">🧪</span> 测试卡 10U（测试专用）<span class="tail">仅测试期可用</span></h2>
+      <div class="mini2" style="margin-top:12px">
+        <div class="stat"><div class="k">单价</div><div class="v num">10 U</div></div>
+        <div class="stat gold"><div class="k">送配额</div><div class="v num">600 枚</div></div>
+      </div>
+      <div class="hint" style="margin-top:10px">10U 全部进底池 · 1000 枚配比 · 送 600 枚配额 · 自动白名单 · 不占 20 张预售名额</div>
+      <button class="btn gold" style="margin-top:12px" onclick="buyTestCard('mintTestCard10')">购买 10U 测试卡</button>
+    </div>
+    <div class="card" id="test_post_card" style="display:none">
+      <h2><span class="ic">🧪</span> 测试卡 10U（开盘后 · 测试专用）</h2>
+      <div class="hint" style="margin-top:10px">10U 拆三路：6U 进池 + 2U 运营 + 2U 上级（须已绑定上级）· 无配额</div>
+      <button class="btn gold" style="margin-top:12px" onclick="buyTestCard('mintTestCard10Post')">购买 10U 测试卡（开盘后）</button>
+    </div>
     <div class="card">
       <div class="h2row">
         <h2><span class="ic">💎</span> 我的卡牌<span class="tail" id="c_count">—</span></h2>
@@ -370,6 +384,7 @@ pool:[
 ],
 sale:[
  'function mintCardPreLaunchBatch(uint256)','function mintCardPostLaunchBatch(uint256)',
+ 'function mintTestCard10()','function mintTestCard10Post()','function testPostOpen() view returns (bool)',
  'function preLaunchRemaining() view returns (uint256)','function postLaunchRemaining() view returns (uint256)',
  'function launched() view returns (bool)','function paused() view returns (bool)'
 ],
@@ -642,6 +657,36 @@ function renderBuyModule(){
     $('c_buy_btn').textContent='购买卡牌（须已绑定上级）';
   }
 }
+async function buyTestCard(method){
+  try{
+    await ensureSigner();
+    const total=ethers.utils.parseUnits('10',18);
+    showLoading('检查授权…');
+    const al=await usdtC.allowance(userAddress,CONFIG.contracts.sale);
+    if(al.lt(total)){
+      showLoading('请在钱包中完成 USDT 授权…');
+      const tx=await usdtC.connect(signer).approve(CONFIG.contracts.sale,total);
+      toast(usdtSymbol+' 授权已广播','ok');
+      await waitReceipt(tx.hash);
+    }
+    hideLoading();
+    const c=saleC.connect(signer);
+    showLoading('链上模拟中…');
+    let gasL=null;
+    try{gasL=await c.estimateGas[method]();}catch(e){hideLoading();toast(parseErr(e),'err');return;}
+    showLoading('请在钱包中确认买卡…');
+    const gp=await readProvider.getGasPrice();
+    const tx=await c[method]({gasLimit:gasL.mul(130).div(100),gasPrice:gp.mul(120).div(100)});
+    toast('买卡已广播','ok');
+    showLoading('等待链上确认…');
+    const rc=await waitReceipt(tx.hash);
+    hideLoading();
+    if(rc.status!==1){toast('买卡失败（链上回滚）','err',tx.hash);refreshAll();return;}
+    toast('测试卡购买成功 🎉','ok',tx.hash);
+    cardsAllCache=null;refreshAll();
+  }catch(e){hideLoading();toast(parseErr(e),'err');}
+}
+
 async function buyCard(){
   try{
     await ensureSigner();
@@ -965,6 +1010,10 @@ async function refreshCards(){
   const ps=await callSafe(poolC,'getPoolStats');
   const trading=await callSafe(tokenC,'tradingEnabled');
   const lw=await callSafe(tokenC,'launchWindowActive');
+  // 测试卡模块显隐（与链上状态联动，自动消失）
+  const tpo=await callSafe(saleC,'testPostOpen');
+  $('test_pre_card').style.display=(trading===false&&pr!==null)?'':'none';
+  $('test_post_card').style.display=(tpo===true&&launchedNow&&trading===true&&lw===false)?'':'none';
   $('c_pre').textContent=pr?pr.toString():'—';
   $('c_post').textContent=po?po.toString():'—';
   $('c_online').textContent=activeCountNow+'/50';
