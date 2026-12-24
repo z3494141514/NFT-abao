@@ -374,7 +374,7 @@ window.addEventListener('unhandledrejection',function(ev){
     </div>
     <div class="card"><h2>预言机</h2>
       <div class="row">
-        <input id="o_min" placeholder="流动性门槛（U，≥1000）">
+        <input id="o_min" placeholder="流动性门槛（U，测试池几十U就填 1；正式 ≥1000）">
         <button class="btn" onclick="oracleSet('setMinLiquidity',[parseTokens(val('o_min'))])">设门槛</button>
         <button class="btn dim" onclick="oracleSet('poke',[])">poke 观测点</button>
         <button class="btn warn" onclick="oracleSet('lockConfig',[])">锁配置</button>
@@ -398,7 +398,7 @@ window.addEventListener('unhandledrejection',function(ev){
 'use strict';
 /* ================= 配置 ================= */
 const LS_KEY='slml5admin_v1';
-const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed1.defibit.io,https://bsc-rpc.publicnode.com,https://bsc.drpc.org',explorer:'https://bscscan.com',contracts:{token:'',ip:'',pool:'',sale:'',nft:'',oracle:'',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'}};
+const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed1.defibit.io,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-rpc.publicnode.com',explorer:'https://bscscan.com',contracts:{token:'',ip:'',pool:'',sale:'',nft:'',oracle:'',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'}};
 let CONFIG=Object.assign({},DEFAULT_CFG);
 try{CONFIG=Object.assign(CONFIG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'))}catch(e){}
 if(!CONFIG.contracts||typeof CONFIG.contracts!=='object'||Array.isArray(CONFIG.contracts))CONFIG.contracts=Object.assign({},DEFAULT_CFG.contracts);
@@ -596,18 +596,44 @@ function initTabs(){
       document.querySelectorAll('.sec').forEach(x=>x.classList.remove('active'));
       b.classList.add('active');document.querySelector('.sec[data-sec="'+id+'"]').classList.add('active');
       if(id==='overview')refreshAll();
-      if(id==='launch'){refreshAll();refreshWizard(false);}
-      if(id==='flow')refreshFlow();
+      if(id==='launch'){refreshAll();refreshWizard(false).catch(()=>{});}
+      if(id==='flow')refreshFlow().catch(e=>{try{$('flow_list').innerHTML='<div class="wiz-item bad"><span class="ic">✗</span><span><span class="lb">读取失败</span><div class="ht">节点临时不可用，已自动切换备用节点，请稍后重试</div></span></div>';}catch(_){}});
       if(id==='wiring')refreshWiring();
     };
     t.appendChild(b);
   });
   document.querySelector('.sec[data-sec="flow"]').classList.add('active');
 }
+function makeRotatingProvider(urls){
+  let idx=0;
+  let current=new ethers.providers.JsonRpcProvider(urls[0],CONFIG.chainId);
+  const withTimeout=p=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('rpc timeout')),6000))]);
+  return new Proxy(current,{
+    get(target,prop){
+      if(typeof current[prop]==='function'){
+        return (...args)=>{
+          const tryOne=async(prov,left)=>{
+            try{return await withTimeout(prov[prop].apply(prov,args));}
+            catch(e){
+              if(left>1){idx=(idx+1)%urls.length;current=new ethers.providers.JsonRpcProvider(urls[idx],CONFIG.chainId);return tryOne(current,left-1);}
+              throw e;
+            }
+          };
+          return tryOne(current,Math.min(urls.length,5));
+        };
+      }
+      return current[prop];
+    }
+  });
+}
   function initProvider(){
-  const urls=(CONFIG.rpcUrls||'').split(',').map(s=>s.trim()).filter(Boolean);
-  const rp=urls.length?urls:['https://bsc-dataseed1.defibit.io'];
-  PROVIDER=new ethers.providers.FallbackProvider(rp.map(u=>new ethers.providers.JsonRpcProvider(u,CONFIG.chainId)),1);
+  // 只读层：串行轮换 + 6s 超时。
+  // 教训：ethers FallbackProvider(quorum=1) 遇 429 后端会整体挂起（已用脚本复现：30s 无响应），
+  // 导致所有向导永远「读取中」。这里改为逐个试、失败换下一个，绝不再整体卡死。
+  const BACKUP=['https://bsc-dataseed1.defibit.io','https://bsc-dataseed1.binance.org','https://bsc-dataseed2.binance.org','https://bsc-rpc.publicnode.com'];
+  const saved=(CONFIG.rpcUrls||'').split(',').map(s=>s.trim()).filter(u=>u&&!/drpc\.org/i.test(u));
+  const urls=[...new Set(saved.concat(BACKUP))];
+  PROVIDER=makeRotatingProvider(urls);
   tokenC=new ethers.Contract(CONFIG.contracts.token,ABI.token,PROVIDER);
   ipC=new ethers.Contract(CONFIG.contracts.ip,ABI.ip,PROVIDER);
   poolC=new ethers.Contract(CONFIG.contracts.pool,ABI.pool,PROVIDER);
@@ -671,7 +697,7 @@ async function refreshAll(){
   const dr=await callSafe(tokenC,'defaultReferrer');
   $('r_default_now').innerHTML='当前默认上级：<span class="mono">'+(dr&&!isZeroAddr(dr)?dr:'（未设置=不发奖）')+'</span>';
   const ipS=ipStat();const poolS=poolStat();
-  await refreshWizard(false);
+  try{await refreshWizard(false);}catch(e){console.warn('refreshWizard 失败',e);}
   refreshGate();
 }
 function isZeroAddr(a){return a===ethers.constants.AddressZero;}
@@ -824,6 +850,9 @@ async function refreshWiring(){
     push('⑨ IP.setSale 授权',eq(ipSale,C.sale),ipSale&&!isZeroAddr(ipSale)?shortAddr(ipSale):'未授权');
     push('⑩ NFT 铸币权 MINTER',!!nftSale&&!nftAdmin,
       'Sale '+(nftSale?'持有 ✅':'未持有 ❌')+' · 管理员 '+(nftAdmin===null?'（未连接钱包）':(nftAdmin?'仍持有 ❌ 应撤销':'已撤销 ✅')));
+    // 铸币权输入框智能预填：未授权 → 填 Sale（下一步=授权）；已授权但管理员未撤 → 填当前钱包（下一步=撤销）
+    if(nftSale&&nftAdmin===true&&ACCOUNT){$('n_role').value=ACCOUNT;}
+    else if(!nftSale){$('n_role').value=C.sale||'';}
     $('wire_stat').innerHTML=rows.join('');
   }catch(e){/* 静默：节点临时失败不打断页面 */}
 }
@@ -1004,10 +1033,10 @@ async function refreshWizard(manual){
   }
   ml=await callSafe(oc2,'minLiquidityWei');
   if(!ml||ml.isZero()){
-    add('minLiquidity 流动性门槛已设置','bad','「销售·NFT·预言机」页 setMinLiquidity（建议 ≥1000U），否则 enableTrading 与 launch 都会回滚');
+    add('minLiquidity 流动性门槛已设置','bad','「销售·NFT·预言机」页 setMinLiquidity（必须 ≤ 池内 USDT 侧流动性，否则 enableTrading 读价直接回滚；测试池几十U就填 1，正式 ≥1000U）');
   }else{
     const u=Number(ethers.utils.formatUnits(ml,18));
-    add('minLiquidity 流动性门槛已设置', u<1000?'warn':'ok', u.toFixed(0)+' U'+(u<1000?'（低于建议的 1000U：浅池 TWAP 防御偏弱）':''));
+    add('minLiquidity 流动性门槛已设置', u<1000?'warn':'ok', u.toFixed(0)+' U'+(u<1000?'（测试口径可低至 1U；正式建议 ≥1000U：浅池 TWAP 防御偏弱）':''));
   }
   const ocLocked=await callSafe(oc2,'configLocked');
   add('预言机配置已锁定（lockConfig）', ocLocked?'ok':'bad',
@@ -1217,7 +1246,7 @@ async function wlGrantAll(){
     }).catch(()=>{refreshGate();});
   }else{refreshGate();}
   try{refreshAll();}catch(e){console.warn('refreshAll 失败',e);}
-  try{refreshFlow();}catch(e){console.warn('refreshFlow 失败',e);}
+  refreshFlow().catch(e=>console.warn('refreshFlow 失败',e));
   try{setInterval(()=>{if(isAdminNow&&!document.hidden)refreshAll();},15000);}catch(e){console.warn('轮询启动失败',e);}
 })();
 </script>
