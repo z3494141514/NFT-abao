@@ -61,7 +61,7 @@ summary{cursor:pointer;color:var(--dim)}
   <button id="connectBtn">连接钱包</button>
 </header>
 <div class="wrap">
-  <details class="configbox">
+  <details class="configbox" id="configbox">
     <summary>⚙️ 合约地址与 RPC 配置（存本地浏览器）</summary>
     <div style="margin-top:10px" class="grid">
       <div><label>Token</label><input id="cfg_token" placeholder="0x..."></div>
@@ -79,6 +79,7 @@ summary{cursor:pointer;color:var(--dim)}
     <div class="row" style="margin-top:10px"><button class="btn" onclick="saveConfig()">保存配置并重载</button></div>
   </details>
 
+  <div class="empty-tip" id="adminEmpty" style="display:none;text-align:center;color:#8a8fa3;padding:56px 16px;font-size:14px">连接管理员钱包后显示管理面板</div>
   <div class="tabs" id="tabs"></div>
 
   <!-- 部署流程主线 -->
@@ -181,6 +182,14 @@ summary{cursor:pointer;color:var(--dim)}
         <button class="btn" onclick="tokSet('batchSetWhitelist',[parseLines(val('wl_batch')),true])">批量加入</button>
         <button class="btn warn" onclick="tokSet('batchSetWhitelist',[parseLines(val('wl_batch')),false])">批量移除</button>
       </div>
+    </div>
+    <div class="card"><h2>一键：批量加白名单 + 发配额（每行一人，两列行数一致，≤100）</h2>
+      <div class="hint">顺序执行两笔交易：① Token.batchSetWhitelist → ② IP.adminGrantQuotaBatch。钱包需确认两次；若第②笔回滚，白名单已生效、可单独重发配额。</div>
+      <div class="grid">
+        <div><label>地址列表（每行一个）</label><textarea id="wlq_addrs" placeholder="0x...&#10;0x..."></textarea></div>
+        <div><label>配额（每行一个枚数）</label><textarea id="wlq_quota" placeholder="30000&#10;30000"></textarea></div>
+      </div>
+      <div class="row" style="margin-top:8px"><button class="btn" onclick="wlGrantAll()">一键执行（白名单 + 配额）</button></div>
     </div>
   </div>
 
@@ -574,6 +583,7 @@ async function refreshAll(){
   $('r_default_now').innerHTML='当前默认上级：<span class="mono">'+(dr&&!isZeroAddr(dr)?dr:'（未设置=不发奖）')+'</span>';
   const ipS=ipStat();const poolS=poolStat();
   await refreshWizard(false);
+  refreshGate();
 }
 function isZeroAddr(a){return a===ethers.constants.AddressZero;}
 async function ipStat(){
@@ -967,32 +977,88 @@ async function wizLockAll(){
   refreshAll();
 }
 
-/* ================= 启动 ================= */
-$('connectBtn').onclick=async()=>{try{await ensureSigner();refreshAll();}catch(e){toast(parseErr(e),'err');}};
-$('cfg_token').value=CONFIG.contracts.token||'';$('cfg_ip').value=CONFIG.contracts.ip||'';$('cfg_pool').value=CONFIG.contracts.pool||'';
-$('cfg_sale').value=CONFIG.contracts.sale||'';$('cfg_nft').value=CONFIG.contracts.nft||'';$('cfg_oracle').value=CONFIG.contracts.oracle||'';
-$('cfg_usdt').value=CONFIG.contracts.usdt||'';$('cfg_router').value=CONFIG.contracts.router||'';$('cfg_chainId').value=CONFIG.chainId;$('cfg_explorer').value=CONFIG.explorer||'';
-$('cfg_rpc').value=CONFIG.rpcUrls||'';
-initTabs();
-initProvider();
-if(window.ethereum){
-  window.ethereum.on('accountsChanged',(accs)=>{
-    if(accs&&accs[0]){
-      SIGNER=new ethers.providers.Web3Provider(window.ethereum,CONFIG.chainId).getSigner();
-      SIGNER.getAddress().then(a=>{
-        ACCOUNT=a;PROVIDER=new ethers.providers.Web3Provider(window.ethereum,CONFIG.chainId);
-        $('connectBtn').textContent=shortAddr(a);$('connectBtn').classList.add('connected');refreshAll();
-      }).catch(()=>{});
-    }else{
-      SIGNER=null;ACCOUNT=null;
-      $('connectBtn').textContent='连接';$('connectBtn').classList.remove('connected');
-    }
-  });
-  window.ethereum.on('chainChanged',()=>location.reload());
-  if(window.ethereum.selectedAddress){SIGNER=new ethers.providers.Web3Provider(window.ethereum,'any').getSigner();SIGNER.getAddress().then(a=>{ACCOUNT=a;$('connectBtn').textContent=shortAddr(a);$('connectBtn').classList.add('connected');refreshAll();}).catch(()=>{});}
+/* ================= 管理员门槛（沿用旧版：非管理员钱包看不到后台管理面板） ================= */
+let isAdminNow=false;
+async function refreshGate(){
+  try{
+    let ok=false;
+    if(ACCOUNT&&tokenC){try{ok=(await tokenC.hasRole(ZERO32,ACCOUNT))===true;}catch(e){}}
+    isAdminNow=ok;
+  }catch(e){isAdminNow=false;}
+  const connected=!!ACCOUNT;
+  const showAll=connected&&isAdminNow;
+  const showCfg=!connected; // 未连接时允许先录入合约地址（地址是验证管理员的前提）
+  const em=$('adminEmpty'),tb=$('tabs'),cb=$('configbox');
+  if(em)em.style.display=(connected&&!isAdminNow)?'block':'none';
+  if(tb)tb.style.display=showAll?'':'none';
+  if(cb)cb.style.display=(showAll||showCfg)?'':'none';
+  if(!showAll)document.querySelectorAll('.sec').forEach(s=>s.classList.remove('active'));
 }
-refreshAll();
-refreshFlow();
+
+/* 一键：批量加白名单 + 发配额（两笔背靠背，钱包确认两次） */
+async function wlGrantAll(){
+  const lines=parseLines(val('wlq_addrs'));
+  const qRows=parseLines(val('wlq_quota'));
+  if(!lines.length){toast('地址列表为空','err');return;}
+  if(lines.length>100){toast('单次最多 100 人','err');return;}
+  const qs=qRows.map(s=>{try{return ethers.utils.parseUnits((s||'').trim()||'0',18);}catch(e){return null;}});
+  if(qs.some(q=>q===null)){toast('配额格式错误（每行一个枚数，如 30000）','err');return;}
+  if(qs.length!==lines.length){toast('配额行数（'+qs.length+'）与地址行数（'+lines.length+'）不一致','err');return;}
+  try{
+    await ensureSigner();
+    toast('①/② 批量加白名单（'+lines.length+' 人）…');
+    const r1=await (await tokenC.connect(SIGNER).batchSetWhitelist(lines,true)).wait();
+    if(r1.status!==1){toast('白名单交易回滚，已停止','err');return;}
+    toast('②/② 批量发配额…');
+    const r2=await (await ipC.connect(SIGNER).adminGrantQuotaBatch(lines,qs)).wait();
+    if(r2.status!==1){toast('配额交易回滚（白名单已生效，可单独重发配额）','err');return;}
+    toast('✅ 完成：'+lines.length+' 人已加白名单并发放配额','ok');
+  }catch(e){toast('执行失败：'+parseErr(e),'err');}
+  refreshAll();refreshGate();
+}
+
+/* ================= 启动 ================= */
+(function init(){
+  try{
+    const bt=$('connectBtn');
+    if(bt)bt.onclick=async()=>{try{await ensureSigner();refreshGate();refreshAll();}catch(e){toast(parseErr(e),'err');}};
+  }catch(e){console.warn('connectBtn 绑定失败',e);}
+  try{
+    $('cfg_token').value=CONFIG.contracts.token||'';$('cfg_ip').value=CONFIG.contracts.ip||'';$('cfg_pool').value=CONFIG.contracts.pool||'';
+    $('cfg_sale').value=CONFIG.contracts.sale||'';$('cfg_nft').value=CONFIG.contracts.nft||'';$('cfg_oracle').value=CONFIG.contracts.oracle||'';
+    $('cfg_usdt').value=CONFIG.contracts.usdt||'';$('cfg_router').value=CONFIG.contracts.router||'';$('cfg_chainId').value=CONFIG.chainId;$('cfg_explorer').value=CONFIG.explorer||'';
+    $('cfg_rpc').value=CONFIG.rpcUrls||'';
+  }catch(e){console.warn('配置回填失败',e);}
+  try{initTabs();}catch(e){console.warn('initTabs 失败',e);}
+  try{initProvider();}catch(e){console.warn('initProvider 失败',e);}
+  if(window.ethereum){
+    window.ethereum.on('accountsChanged',(accs)=>{
+      if(accs&&accs[0]){
+        SIGNER=new ethers.providers.Web3Provider(window.ethereum,CONFIG.chainId).getSigner();
+        SIGNER.getAddress().then(a=>{
+          ACCOUNT=a;PROVIDER=new ethers.providers.Web3Provider(window.ethereum,CONFIG.chainId);
+          $('connectBtn').textContent=shortAddr(a);$('connectBtn').classList.add('connected');refreshGate();refreshAll();
+        }).catch(()=>{});
+      }else{
+        SIGNER=null;ACCOUNT=null;
+        $('connectBtn').textContent='连接';$('connectBtn').classList.remove('connected');refreshGate();
+      }
+    });
+    window.ethereum.on('chainChanged',()=>location.reload());
+    // 静默自动连接：已授权即恢复状态（selectedAddress 在新钱包中常为 undefined，改用 eth_accounts）
+    window.ethereum.request({method:'eth_accounts'}).then(accs=>{
+      if(accs&&accs[0]){
+        SIGNER=new ethers.providers.Web3Provider(window.ethereum,CONFIG.chainId).getSigner();
+        SIGNER.getAddress().then(a=>{
+          ACCOUNT=a;PROVIDER=new ethers.providers.Web3Provider(window.ethereum,CONFIG.chainId);
+          $('connectBtn').textContent=shortAddr(a);$('connectBtn').classList.add('connected');refreshGate();refreshAll();
+        }).catch(()=>{});
+      }else{refreshGate();}
+    }).catch(()=>{refreshGate();});
+  }else{refreshGate();}
+  try{refreshAll();}catch(e){console.warn('refreshAll 失败',e);}
+  try{refreshFlow();}catch(e){console.warn('refreshFlow 失败',e);}
+})();
 </script>
 </body>
 </html>
