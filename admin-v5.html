@@ -131,6 +131,11 @@ summary{cursor:pointer;color:var(--dim)}
         <button class="btn" onclick="tokSet('setSale',[val('w_sale')])">设销售合约</button>
       </div>
       <div class="row" style="margin-top:8px">
+        <input id="w_quote" placeholder="USDT 地址（默认取配置）">
+        <button class="btn" onclick="tokSet('setQuoteToken',[val('w_quote')||CONFIG.contracts.usdt])">设计价资产</button>
+        <span class="hint">⚠️ 必须：不设则 enableTrading 回滚 QuoteTokenNotSet、addLpPair 拒绝登记</span>
+      </div>
+      <div class="row" style="margin-top:8px">
         <button class="btn warn" onclick="poolUpdateCore()">pool.updateCore 修正池核（token/usdt/router/nft/sale 用配置地址）</button>
         <span class="hint">⚠️ 关键步：池构造时 sale 是占位地址，不修正则预售激活卡牌全部回滚</span>
       </div>
@@ -371,6 +376,7 @@ const addr=()=>SIGNER?SIGNER._address:null;
 /* ================= ABI（最小集） ================= */
 const ABI={
 token:[
+ 'function setQuoteToken(address)','function quoteToken() view returns (address)',
  'function setDividendPool(address)','function setIncentivePool(address)','function setOpsWallet(address)','function setSale(address)',
  'function setLpPair(address)','function addLpPair(address)','function removeLpPair(address)',
  'function setOracle(address)','function proposeOracle(address)','function applyOracle()',
@@ -433,7 +439,7 @@ const ROLE_MINTER=ethers.utils.id('MINTER_ROLE');
 
 /* ================= 基础工具 ================= */
 let PROVIDER=null,SIGNER=null,ACCOUNT=null;
-let tokenC,ipC,poolC,saleC,nftC,oracleC,usdtC;
+let tokenC,ipC,poolC,saleC,nftC,oracleC;
 function toast(msg,type){const t=document.createElement('div');t.className='toast '+(type||'');t.textContent=msg;$('toastBox').appendChild(t);setTimeout(()=>t.remove(),6000);}
 function shortAddr(a){return a?a.slice(0,6)+'…'+a.slice(-4):'—';}
 function fmt(v,dec){if(v===null||v===undefined)return '—';return ethers.utils.formatUnits(v,dec==null?18:dec);}
@@ -814,6 +820,9 @@ async function refreshWizard(manual){
     add('LP 1 小时时间锁已到期', pairEff<=now?'ok':'bad',
       pairEff<=now?('生效于 '+fmtTs(pairEff)):('生效于 '+fmtTs(pairEff)+'，还需等 '+Math.max(0,pairEff-now)+' 秒'));
   }
+  const qt=await callSafe(tokenC,'quoteToken');
+  add('计价资产已设置（setQuoteToken）', qt&&!isZeroAddr(qt)?'ok':'bad',
+    qt&&!isZeroAddr(qt)?shortAddr(qt):'enableTrading 会回滚 QuoteTokenNotSet、addLpPair 同样：去「接线」页点「设计价资产」');
 
   /* 4-7 Token 侧接线 */
   const dp=await callSafe(tokenC,'dividendPool');
@@ -863,16 +872,14 @@ async function refreshWizard(manual){
     if(!pd){
       add('预言机报价就绪','bad','读不到 getPriceData：确认预言机地址与 setConfig 已完成');
     }else{
-      const p=pd[0], b=pd[1], lu=pd[2].toNumber(), dev=pd[3].toNumber();
+      const p=pd[0], b=pd[1], lu=pd[2].toNumber();
       const fresh=lu>0&&now>=lu&&(now-lu)<=180;
       if(p.isZero()||b.isZero()){
         add('预言机报价就绪（价格 / 基准已写入）','bad','先连续 poke 三次（间隔 ≥2.5 分钟，首末跨度 ≥180 秒）再重试');
-      }else if(dev>1000){
-        add('价格偏差在 ±10% 内','bad','当前偏差 '+(dev/100).toFixed(1)+'%：开启交易会回滚 LaunchPriceNotReady，等 TWAP 收敛');
       }else if(!fresh){
         add('报价新鲜度 ≤180 秒','warn','上次更新 '+fmtTs(lu)+'（已过期）：点「补打观测点」，或直接「一键开盘」会自动补打');
       }else{
-        add('报价新鲜度 ≤180 秒','ok','上次更新 '+fmtTs(lu)+' · 偏差 '+(dev/100).toFixed(1)+'%');
+        add('报价新鲜度 ≤180 秒','ok','上次更新 '+fmtTs(lu));
       }
     }
   }
@@ -1014,7 +1021,7 @@ async function refreshGate(){
   if(!showAll)document.querySelectorAll('.sec').forEach(s=>s.classList.remove('active'));
 }
 
-/* 一键：批量加白名单 + 发配额（两笔背靠背，钱包确认两次） */
+/* 一键：批量加白名单 + 发配额（两笔背靠背，钱包确认两次；带 busy 锁与二次确认） */
 async function wlGrantAll(){
   const lines=parseLines(val('wlq_addrs'));
   const qRows=parseLines(val('wlq_quota'));
@@ -1023,6 +1030,9 @@ async function wlGrantAll(){
   const qs=qRows.map(s=>{try{return ethers.utils.parseUnits((s||'').trim()||'0',18);}catch(e){return null;}});
   if(qs.some(q=>q===null)){toast('配额格式错误（每行一个枚数，如 30000）','err');return;}
   if(qs.length!==lines.length){toast('配额行数（'+qs.length+'）与地址行数（'+lines.length+'）不一致','err');return;}
+  if(busy){toast('有交易正在处理中，请稍候','warn');return;}
+  if(!confirm('确认批量执行（'+lines.length+' 人）？\n\n① 加白名单：Token.batchSetWhitelist\n② 发配额：IP.adminGrantQuotaBatch（纯释放配额，不砍）\n\n两笔交易背靠背，钱包需确认两次。'))return;
+  busy=true;
   try{
     await ensureSigner();
     toast('①/② 批量加白名单（'+lines.length+' 人）…');
@@ -1033,7 +1043,7 @@ async function wlGrantAll(){
     if(r2.status!==1){toast('配额交易回滚（白名单已生效，可单独重发配额）','err');return;}
     toast('✅ 完成：'+lines.length+' 人已加白名单并发放配额','ok');
   }catch(e){toast('执行失败：'+parseErr(e),'err');}
-  refreshAll();refreshGate();
+  finally{busy=false;refreshAll();refreshGate();}
 }
 
 /* ================= 启动 ================= */
@@ -1052,6 +1062,7 @@ async function wlGrantAll(){
     $('cfg_sale').value=CONFIG.contracts.sale||'';$('cfg_nft').value=CONFIG.contracts.nft||'';$('cfg_oracle').value=CONFIG.contracts.oracle||'';
     $('cfg_usdt').value=CONFIG.contracts.usdt||'';$('cfg_router').value=CONFIG.contracts.router||'';$('cfg_chainId').value=CONFIG.chainId;$('cfg_explorer').value=CONFIG.explorer||'';
     $('cfg_rpc').value=CONFIG.rpcUrls||'';
+    try{$('w_quote').value=CONFIG.contracts.usdt||'';}catch(e){}
   }catch(e){console.warn('配置回填失败',e);}
   try{initTabs();}catch(e){console.warn('initTabs 失败',e);}
   try{initProvider();}catch(e){console.warn('initProvider 失败',e);}
@@ -1082,6 +1093,7 @@ async function wlGrantAll(){
   }else{refreshGate();}
   try{refreshAll();}catch(e){console.warn('refreshAll 失败',e);}
   try{refreshFlow();}catch(e){console.warn('refreshFlow 失败',e);}
+  try{setInterval(()=>{if(isAdminNow&&!document.hidden)refreshAll();},15000);}catch(e){console.warn('轮询启动失败',e);}
 })();
 </script>
 </body>

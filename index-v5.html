@@ -209,7 +209,7 @@ nav .ni.on{color:var(--pri)}
       <span class="shine"></span>
       <span class="shine2"></span>
       <div class="t">买入即挖 · 持有即得</div>
-      <div class="s">每笔买入 50% 即时到账 + 50% 配比进池，再送 <b>2 倍配额</b>——先持有，先受益</div>
+      <div class="s">每笔买入 48.5% 即时到账 + 48.5% 配比进池，再送 <b>2 倍配额</b>——先持有，先受益</div>
       <div class="hero-amount">
         <div class="hero-label">可领取释放</div>
         <div class="hero-num-row"><span class="hero-num num" id="hd_claimable">—</span><span class="hero-unit">枚 NDX</span></div>
@@ -240,7 +240,7 @@ nav .ni.on{color:var(--pri)}
     <div class="card">
       <h2><span class="ic">📌</span> 标记金额</h2>
       <div class="engine">
-        <div class="engine-k">买入直接到账的 50%</div>
+        <div class="engine-k">买入直接到账的 48.5%</div>
         <div class="engine-v-row"><span class="engine-v num" id="q_marked">—</span><span class="engine-u">枚 NDX</span></div>
       </div>
       <div class="hint" style="margin-top:10px">卖出或转出触及标记部分时，按 1:2 扣减剩余买币配额（卡牌配额与已释放部分不扣）。</div>
@@ -340,8 +340,7 @@ const CONFIG={
   explorer:'https://bscscan.com',
   contracts:{
     token:'', ip:'', pool:'', sale:'', nft:'', oracle:'',
-    usdt:'0x55d398326f99059fF775485246999027B3197955',
-    router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'
+    usdt:'0x55d398326f99059fF775485246999027B3197955'
   }
 };
 const $=id=>document.getElementById(id);
@@ -992,10 +991,6 @@ if(window.ethereum){
     if(accs&&accs[0])applyConnected(accs[0]).catch(()=>{});
   }).catch(()=>{});
 }
-usdtC.symbol().then(s=>{if(s)usdtSymbol=s;}).catch(()=>{});
-renderBuyModule();
-refreshAll();
-setInterval(()=>{if(!document.hidden)refreshAll();},15000);
 usdtC.symbol().then(s=>{if(s)usdtSymbol=s;}).catch(()=>{});
 renderBuyModule();
 refreshAll();
