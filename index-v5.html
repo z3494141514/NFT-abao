@@ -203,7 +203,7 @@ nav .ni.on{color:var(--pri)}
 .sp-logo-wrap{position:relative;animation:spPop .75s cubic-bezier(.2,1.6,.35,1) .05s both}
 .sp-logo-card{width:min(46vw,188px);aspect-ratio:1;background:#fff;border-radius:27%;padding:5%;box-shadow:0 20px 70px -12px rgba(255,180,120,.3),0 0 130px rgba(255,190,130,.25),inset 0 0 0 1px rgba(255,255,255,.9);
   animation:spDrift 2.1s ease-in-out .95s infinite alternate}
-.sp-logo-card img{width:100%;height:100%;object-fit:cover;border-radius:23%}
+.sp-logo-card img{width:100%;height:100%;object-fit:cover;border-radius:23%;filter:url(#spLiquid)}
 @keyframes spPop{0%{transform:scale(.55);opacity:0}62%{transform:scale(1.07);opacity:1}100%{transform:scale(1)}}
 @keyframes spDrift{from{transform:translateY(-5px) rotate(-1.2deg)}to{transform:translateY(6px) rotate(1.2deg)}}
 .sp-title{margin-top:26px;font-size:26px;font-weight:800;letter-spacing:2px;color:#ffe9b8;text-shadow:0 2px 18px rgba(255,190,110,.4);animation:spUp .6s ease .78s both}
@@ -229,6 +229,11 @@ nav .ni.on{color:var(--pri)}
       <radialGradient id="spGrain" cx="35%" cy="30%"><stop offset="0" stop-color="#ff8b98"/><stop offset="1" stop-color="#c92c45"/></radialGradient>
       <radialGradient id="spRice" cx="35%" cy="30%"><stop offset="0" stop-color="#fff3cd"/><stop offset="1" stop-color="#e8b04c"/></radialGradient>
       <radialGradient id="spPom" cx="35%" cy="30%"><stop offset="0" stop-color="#c23a4e"/><stop offset="1" stop-color="#7c1226"/></radialGradient>
+      <!-- 液体形变滤镜：让 logo 内部所有籽粒/米粒有机蠕动（石榴果肉呼吸感） -->
+      <filter id="spLiquid" x="-20%" y="-20%" width="140%" height="140%">
+        <feTurbulence id="spTurb" type="fractalNoise" baseFrequency="0.012 0.012" numOctaves="2" seed="7" result="n"/>
+        <feDisplacementMap id="spDisp" in="SourceGraphic" in2="n" scale="16" xChannelSelector="R" yChannelSelector="G"/>
+      </filter>
     </defs>
     <!-- 左下角石榴（呼吸 + 微摆） -->
     <g class="sp-drift" style="animation-delay:.4s">
@@ -264,7 +269,7 @@ nav .ni.on{color:var(--pri)}
   <div class="sp-tag">买入即挖 · 2 倍配额 · 秒级到账</div>
 </div>
 <script>
-/* 开屏海报：同会话只弹一次，点击任意处或 2.4s 后淡出 */
+/* 开屏海报：同会话只弹一次，点击任意处或 2.4s 后淡出；液体滤镜驱动 logo 内部颗粒蠕动 */
 (function(){
   try{
     var el=document.getElementById('splash');
@@ -276,6 +281,20 @@ nav .ni.on{color:var(--pri)}
     var dismiss=function(){if(done)return;done=true;el.classList.add('sp-out');setTimeout(function(){if(el.parentNode)el.remove();},750);};
     el.addEventListener('click',dismiss);
     setTimeout(dismiss,2400);
+    // 液体蠕动驱动：baseFrequency 与形变幅度随时间起伏
+    var turb=document.getElementById('spTurb'),disp=document.getElementById('spDisp'),t0=null;
+    var step=function(ts){
+      if(!el.parentNode)return; // 已移除即停
+      if(t0===null)t0=ts;
+      var k=(ts-t0)/2400;
+      if(k>1)return;
+      var wave=Math.sin(k*Math.PI*3.2);
+      var bf=(0.011+0.006*Math.abs(wave)).toFixed(4);
+      turb.setAttribute('baseFrequency',bf+' '+bf);
+      disp.setAttribute('scale',String(Math.round(12+20*Math.abs(Math.sin(k*Math.PI*2.1)))));
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }catch(e){}
 })();
 </script>
