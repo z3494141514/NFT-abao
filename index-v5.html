@@ -987,47 +987,57 @@ async function refreshAll(){
   if(userAddress){await refreshQuota();await refreshCards();}
   else{syncClaimAnim(null);}
 }
-/* ================= 可领取数字丝滑动画 =================
- * 链上 15s 拍一次快照；本地每 200ms 按上一段释放速率外推+指数趋近，
- * 视觉上每秒平滑滚动，快照到达时自动纠偏（领取骤降会直接重置） */
-const claimAnim={v:null,t:0,prev:null,pt:0,disp:null};
-function syncClaimAnim(v){
+/* ================= 可领取数字丝滑动画（精确版） =================
+ * 与链上完全同口径：释放比例 factor(t) = 1 − 0.99^(t/86400)，天内秒级线性插值
+ * （IncentivePoolV5._releaseFraction）；claimable(t) = C0 + Q×(factor(t−L) − factor(T0−L))
+ * 每 200ms 直接算精确值 → 显示永远等于链上真值，无预估漂移；快照 15s 到达时重新校准 C0/Q/L */
+const claimAnim={C0:null,Q:null,L:0,B0:0,T0:0,active:false};
+function relFrac(el){ // 秒 → 释放比例（与 IncentivePoolV5._releaseFraction 同口径）
+  if(el<=0)return 0;
+  const d=Math.floor(el/86400),rem=el-d*86400;
+  const p=Math.pow(0.99,d);
+  return (1-p)+p*0.01*rem/86400;
+}
+function syncClaimAnim(cl,qSum,lastSec,blockSec){
+  if(cl===null){claimAnim.active=false;$('hd_claimable').textContent='—';return;}
   const now=Date.now();
-  if(v===null){claimAnim.v=null;claimAnim.t=0;claimAnim.prev=null;claimAnim.pt=0;claimAnim.disp=null;$('hd_claimable').textContent='—';return;}
-  if(claimAnim.v===null||v<claimAnim.v-1e-9){ // 首次 / 领取后骤降：直接重置，不插值
-    claimAnim.prev=null;claimAnim.pt=0;claimAnim.v=v;claimAnim.t=now;claimAnim.disp=v;
-  }else{
-    claimAnim.prev=claimAnim.v;claimAnim.pt=claimAnim.t;claimAnim.v=v;claimAnim.t=now;
+  if(!claimAnim.active||cl<claimAnim.C0-1e-9){ // 首次 / 领取骤降：直接对齐真值
+    claimAnim.C0=cl;claimAnim.Q=qSum;claimAnim.L=lastSec;claimAnim.B0=blockSec;claimAnim.T0=now;claimAnim.active=true;
+    $('hd_claimable').textContent=cl.toFixed(6);
+    return;
   }
-  if(claimAnim.disp===null)claimAnim.disp=v;
+  claimAnim.C0=cl;claimAnim.Q=qSum;claimAnim.L=lastSec;claimAnim.B0=blockSec;claimAnim.T0=now; // 快照校准
 }
 function claimAnimStep(){
   const a=claimAnim;
-  if(a.v===null||a.disp===null)return;
-  const now=Date.now();
-  let target;
-  if(a.prev===null||a.pt===0){target=a.v;}
-  else{
-    const rate=(a.v-a.prev)/Math.max(1,a.t-a.pt); // 枚/ms
-    target=a.v+rate*Math.max(0,now-a.t);          // 快照后按上一段速率外推，等下一张快照纠偏
-  }
-  const diff=target-a.disp;
-  if(Math.abs(diff)<1e-12)a.disp=target;
-  else a.disp+=diff*0.3; // 指数趋近：200ms 一步走 30%，平滑无跳变
-  $('hd_claimable').textContent=a.disp.toFixed(6);
+  if(!a.active)return;
+  // 锚定快照区块时间 + 本地流逝时长：消除浏览器与节点时钟偏差，与链上连续口径一致
+  const tChain=a.B0+(Date.now()-a.T0)/1000;
+  const target=a.C0+a.Q*(relFrac(tChain-a.L)-relFrac(a.B0-a.L));
+  $('hd_claimable').textContent=target.toFixed(6);
 }
 setInterval(claimAnimStep,200);
 async function refreshQuota(){
   const addr=userAddress,epoch=connEpoch;
-  const q=await callSafe(ipC,'quotaOf',addr);
-  const cl=await callSafe(ipC,'claimableOf',addr);
+  // 快照四读锚定同一区块：多节点轮换下各自"latest"高度不同会引入 ±1 块（3s）抖动，统一 blockTag 消除
+  const bn=await callSafe(readProvider,'getBlockNumber');
+  const tag=bn?{blockTag:bn}:undefined;
+  const q=await callSafe(ipC,'quotaOf',addr,tag);
+  const cl=await callSafe(ipC,'claimableOf',addr,tag);
+  const lu=await callSafe(ipC,'quotaLastUpdate',addr,tag);
+  const blk=await callSafe(readProvider,'getBlock',bn);
   const granted=await callSafe(ipC,'quotaGranted',addr);
   const claimed=await callSafe(ipC,'quotaClaimed',addr);
   const mb=await callSafe(tokenC,'markedBalance',addr);
   if(epoch!==connEpoch||addr!==userAddress)return;
   const remain=q?q[0].add(q[1]):null;
   const today=remain?remain.div(100):null;
-  syncClaimAnim(cl?Number(ethers.utils.formatUnits(cl,18)):null); // 喂给丝滑动画，不再直接写死
+  syncClaimAnim( // 喂给精确动画：快照值 + 剩余配额和 + 上次结算时间戳 + 快照区块时间（同一区块）
+    cl?Number(ethers.utils.formatUnits(cl,18)):null,
+    q?Number(ethers.utils.formatUnits(q[0].add(q[1]),18)):0,
+    lu?lu.toNumber():0,
+    blk&&blk.timestamp?blk.timestamp:Math.floor(Date.now()/1000)
+  );
   $('q_claimed').textContent=claimed?fmt(claimed):'—';
   $('q_marked').textContent=mb?fmt(mb):'0';
   $('q_granted').textContent=granted?fmt(granted):'—';
