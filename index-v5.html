@@ -267,10 +267,15 @@ nav .ni.on{color:var(--pri)}
     var dismiss=function(){if(done)return;done=true;el.classList.add('sp-out');setTimeout(function(){if(el.parentNode)el.remove();},750);};
     el.addEventListener('click',dismiss);
     setTimeout(dismiss,2800);
-    // 螺旋汇聚驱动：元素从场边沿对数螺旋收拢到中心，汇聚瞬间 logo 登场
+    // 两段式汇聚：① 从四角沿直线飞向中心（前 76% 路程）② 近心处才开始旋转收拢（后 24%）
     var elems=[].slice.call(document.querySelectorAll('#splash .sp-elem'));
-    var E=elems.map(function(g){return{g:g,a:+g.getAttribute('data-a')||0,r:+g.getAttribute('data-r')||1,del:+g.getAttribute('data-del')||0,dur:+g.getAttribute('data-dur')||1.1,rot:+g.getAttribute('data-rot')||600};});
-    var CX=195,CY=292,t0=null;
+    var corners=[[34,96],[356,96],[34,604],[356,604]];
+    var E=elems.map(function(g,i){return{
+      g:g, sx:corners[i%4][0]+((i*37)%23-11), sy:corners[i%4][1]+((i*53)%23-11),
+      ea:(i*137.5)%360, del:+g.getAttribute('data-del')||0,
+      dur:+g.getAttribute('data-dur')||1.1, rot:+g.getAttribute('data-rot')||600
+    };});
+    var CX=195,CY=292,P1=0.76,ER=88,t0=null;
     var step=function(ts){
       if(!el.parentNode)return; // 已移除即停
       if(t0===null)t0=ts;
@@ -278,13 +283,23 @@ nav .ni.on{color:var(--pri)}
       for(var i=0;i<E.length;i++){
         var e=E[i],tp=(T-e.del)/e.dur;
         if(tp<=0||tp>=1){e.g.setAttribute('opacity','0');continue;}
-        var rad=e.r*430*Math.pow(1-tp,1.35);              // 半径指数收拢
-        var th=e.a*Math.PI/180+tp*Math.PI*3.1;            // 约 1.55 圈旋入
-        var x=CX+rad*Math.cos(th),y=CY+rad*Math.sin(th)*0.82; // 纵向压扁出透视
-        var op=tp<0.1?tp/0.1:(tp>0.86?(1-tp)/0.14:1);
-        var sc=(0.7+0.5*Math.min(1,tp/0.6))*(tp>0.86?Math.max(0.3,1-(tp-0.86)*4):1);
+        var x,y,rot,sc,op=1;
+        if(tp<P1){ // ① 直线飞行：角 → 中心附近入口点（缓出）
+          var k=1-Math.pow(1-tp/P1,1.6);
+          var a0=e.ea*Math.PI/180;
+          var ex=CX+Math.cos(a0)*ER, ey=CY+Math.sin(a0)*ER*0.9;
+          x=e.sx+(ex-e.sx)*k; y=e.sy+(ey-e.sy)*k;
+          rot=e.rot*tp*0.55; sc=0.82+0.2*k;
+        }else{ // ② 近心旋转收拢（1.3 圈），缩进 logo
+          var q=(tp-P1)/(1-P1);
+          var rad2=ER*Math.pow(1-q,1.4);
+          var th2=e.ea*Math.PI/180+q*Math.PI*2.6;
+          x=CX+rad2*Math.cos(th2); y=CY+rad2*Math.sin(th2)*0.9;
+          rot=e.rot*0.55+q*e.rot*0.9; sc=1-0.55*q*q;
+          op=q<0.72?1:(1-q)/0.28;
+        }
         e.g.setAttribute('opacity',op.toFixed(2));
-        e.g.setAttribute('transform','translate('+x.toFixed(1)+','+y.toFixed(1)+') rotate('+Math.round(e.rot*tp)+') scale('+sc.toFixed(2)+')');
+        e.g.setAttribute('transform','translate('+x.toFixed(1)+','+y.toFixed(1)+') rotate('+Math.round(rot)+') scale('+sc.toFixed(2)+')');
       }
       if(T<3)requestAnimationFrame(step);
     };
