@@ -210,15 +210,14 @@ nav .ni.on{color:var(--pri)}
   animation:spDrift 2.1s ease-in-out 1.2s infinite alternate}
 .sp-logo-card img{width:100%;height:100%;object-fit:cover;border-radius:23%}
 @keyframes spPop{0%{transform:scale(.55);opacity:0}60%{transform:scale(1.08);opacity:1}100%{transform:scale(1);opacity:1}}
-@keyframes spDrift{from{transform:translateY(-5px) rotate(-1.2deg)}to{transform:translateY(6px) rotate(1.2deg)}}
+@keyframes spDrift{from{transform:translateY(-5px)}to{transform:translateY(6px)}}
 .sp-title{margin-top:26px;font-size:26px;font-weight:800;letter-spacing:2px;color:#ffe9b8;text-shadow:0 2px 18px rgba(255,190,110,.4);
-  animation:spUp .55s ease .18s both,spGlowPulse 2.6s ease-in-out 1.1s infinite,spBump .35s ease .16s}
+  animation:spUp .6s ease .78s both,spGlowPulse 2.6s ease-in-out 1.6s infinite,spBump .35s ease 1.36s}
 .sp-sub{margin-top:10px;font-size:15px;letter-spacing:5px;color:rgba(255,236,214,.94);
-  animation:spSub .6s ease .34s both,spBump .35s ease .22s}
+  animation:spUp .6s ease .98s both,spBump .35s ease 1.62s}
 .sp-tag{margin-top:17px;font-size:11px;letter-spacing:1.5px;color:rgba(255,215,170,.85);background:rgba(255,255,255,.07);border:1px solid rgba(255,205,150,.25);border-radius:999px;padding:8px 15px;
-  animation:spUp .55s ease .5s both,spBump .35s ease .28s}
+  animation:spUp .6s ease 1.14s both,spBump .35s ease 1.74s}
 @keyframes spUp{from{transform:translateY(14px);opacity:0}to{transform:translateY(0);opacity:1}}
-@keyframes spSub{from{letter-spacing:9px;opacity:0;transform:translateY(12px)}to{letter-spacing:5px;opacity:1;transform:translateY(0)}}
 @keyframes spGlowPulse{0%,100%{text-shadow:0 2px 18px rgba(255,190,110,.4)}50%{text-shadow:0 2px 30px rgba(255,200,120,.85)}}
 @keyframes spBump{0%,100%{transform:translateY(0)}45%{transform:translateY(5px)}}
 .sp-dust{transform-box:fill-box;animation:spDust 3.4s ease-in-out infinite}
@@ -247,12 +246,6 @@ nav .ni.on{color:var(--pri)}
       <radialGradient id="spRice" cx="35%" cy="30%"><stop offset="0" stop-color="#fff3cd"/><stop offset="1" stop-color="#e8b04c"/></radialGradient>
       <radialGradient id="spPom" cx="35%" cy="30%"><stop offset="0" stop-color="#c23a4e"/><stop offset="1" stop-color="#7c1226"/></radialGradient>
     </defs>
-    <!-- 左下角石榴（呼吸 + 微摆） -->
-    <g class="sp-drift" style="animation-delay:.4s">
-      <ellipse cx="66" cy="612" rx="36" ry="31" fill="url(#spPom)"/>
-      <path d="M66 576 l5 12 -10 0 z" fill="#5d7a44"/>
-      <circle cx="56" cy="603" r="5" fill="#ffd7dd" opacity=".85"/>
-    </g>
     <!-- 籽粒迸发（从 logo 中心 195,292 四散） -->
     <g class="sp-grain" style="--dx:-58px;--dy:-148px;--s:.85;animation-delay:.42s"><circle cx="195" cy="292" r="7.5" fill="url(#spGrain)"/></g>
     <g class="sp-grain" style="--dx:62px;--dy:-120px;--s:.7;animation-delay:.5s"><circle cx="195" cy="292" r="6" fill="url(#spGrain)"/></g>
