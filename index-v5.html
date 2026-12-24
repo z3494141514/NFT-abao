@@ -350,7 +350,7 @@ const CONFIG={
   chainId:56,
   chainIdHex:'0x38',
   chainName:'BSC Mainnet',
-  rpcUrls:'https://bsc-dataseed1.defibit.io,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-rpc.publicnode.com',
+  rpcUrls:'https://bsc-dataseed2.defibit.io,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed1.defibit.io,https://bsc-dataseed.binance.org,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-dataseed3.binance.org,https://bsc-dataseed4.binance.org',
   explorer:'https://bscscan.com',
   contracts:{
     // ===== 测试部署地址（2026-06-13 部署，含 10U 测试卡模块；正式部署「回到原版」时整体替换） =====
@@ -411,9 +411,13 @@ let usdtSymbol='USDT';
 
 function createReadProvider(providers){
   let idx=0;
-  let current=providers[0];
+  try{ // sticky：记住上次成功的节点，重开页面不再从死节点开始撞（国内网络关键优化）
+    const s=parseInt(localStorage.getItem('slml_rpc_idx')||'0',10);
+    if(Number.isInteger(s)&&s>=0&&s<providers.length)idx=s;
+  }catch(e){}
+  let current=providers[idx];
   const rotate=()=>{idx=(idx+1)%providers.length;current=providers[idx];};
-  const withTimeout=p=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('rpc timeout')),6000))]);
+  const withTimeout=p=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('rpc timeout')),4000))]);
   return new Proxy(current,{
     get(target,prop){
       if(typeof current[prop]==='function'){
@@ -421,6 +425,7 @@ function createReadProvider(providers){
           const tryOne=async(prov,left)=>{
             try{
               const r=await withTimeout(prov[prop].apply(prov,args));
+              try{localStorage.setItem('slml_rpc_idx',String(idx));}catch(e){}
               $('netBanner').style.display='none'; // 任一节点成功即恢复正常
               return r;
             }

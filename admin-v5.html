@@ -74,7 +74,7 @@ window.addEventListener('unhandledrejection',function(ev){
 });
 </script>
 <header>
-  <h1>SLML 管理后台</h1><span class="badge">六合约 · BSC · v1.5</span>
+  <h1>SLML 管理后台</h1><span class="badge">六合约 · BSC · v2.2</span>
   <button id="connectBtn">连接钱包</button>
 </header>
 <div class="wrap">
@@ -398,7 +398,7 @@ window.addEventListener('unhandledrejection',function(ev){
 'use strict';
 /* ================= 配置 ================= */
 const LS_KEY='slml5admin_v1';
-const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed1.defibit.io,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-rpc.publicnode.com',explorer:'https://bscscan.com',contracts:{token:'',ip:'',pool:'',sale:'',nft:'',oracle:'',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'}};
+const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed2.defibit.io,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed1.defibit.io,https://bsc-dataseed.binance.org,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-dataseed3.binance.org,https://bsc-dataseed4.binance.org',explorer:'https://bscscan.com',contracts:{token:'',ip:'',pool:'',sale:'',nft:'',oracle:'',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'}};
 let CONFIG=Object.assign({},DEFAULT_CFG);
 try{CONFIG=Object.assign(CONFIG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'))}catch(e){}
 if(!CONFIG.contracts||typeof CONFIG.contracts!=='object'||Array.isArray(CONFIG.contracts))CONFIG.contracts=Object.assign({},DEFAULT_CFG.contracts);
@@ -604,16 +604,24 @@ function initTabs(){
   });
   document.querySelector('.sec[data-sec="flow"]').classList.add('active');
 }
-function makeRotatingProvider(urls){
+function makeRotatingProvider(urls,stickyKey){
   let idx=0;
-  let current=new ethers.providers.JsonRpcProvider(urls[0],CONFIG.chainId);
-  const withTimeout=p=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('rpc timeout')),6000))]);
+  try{ // sticky：记住上次成功的节点，重开页面不再从死节点开始撞（国内网络关键优化）
+    const s=parseInt(localStorage.getItem(stickyKey||'')||'0',10);
+    if(Number.isInteger(s)&&s>=0&&s<urls.length)idx=s;
+  }catch(e){}
+  let current=new ethers.providers.JsonRpcProvider(urls[idx],CONFIG.chainId);
+  const withTimeout=p=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('rpc timeout')),4000))]);
   return new Proxy(current,{
     get(target,prop){
       if(typeof current[prop]==='function'){
         return (...args)=>{
           const tryOne=async(prov,left)=>{
-            try{return await withTimeout(prov[prop].apply(prov,args));}
+            try{
+              const r=await withTimeout(prov[prop].apply(prov,args));
+              try{if(stickyKey)localStorage.setItem(stickyKey,String(idx));}catch(e){}
+              return r;
+            }
             catch(e){
               if(left>1){idx=(idx+1)%urls.length;current=new ethers.providers.JsonRpcProvider(urls[idx],CONFIG.chainId);return tryOne(current,left-1);}
               throw e;
@@ -627,13 +635,15 @@ function makeRotatingProvider(urls){
   });
 }
   function initProvider(){
-  // 只读层：串行轮换 + 6s 超时。
-  // 教训：ethers FallbackProvider(quorum=1) 遇 429 后端会整体挂起（已用脚本复现：30s 无响应），
-  // 导致所有向导永远「读取中」。这里改为逐个试、失败换下一个，绝不再整体卡死。
-  const BACKUP=['https://bsc-dataseed1.defibit.io','https://bsc-dataseed1.binance.org','https://bsc-dataseed2.binance.org','https://bsc-rpc.publicnode.com'];
+  // 只读层：串行轮换 + 4s 超时 + sticky。
+  // 教训1：ethers FallbackProvider(quorum=1) 遇 429 后端会整体挂起（已用脚本复现：30s 无响应），
+  //        导致所有向导永远「读取中」。这里改为逐个试、失败换下一个，绝不再整体卡死。
+  // 教训2：2026-06 实测国内网络：binance.org 全系/defibit1/ninicoin 超时，defibit2+publicnode 通；
+  //        故按当前实测把最快的排最前，并用 sticky 记住好节点，重开页面零等待。
+  const BACKUP=['https://bsc-dataseed2.defibit.io','https://bsc-rpc.publicnode.com','https://bsc-dataseed1.ninicoin.io','https://bsc-dataseed1.defibit.io','https://bsc-dataseed.binance.org','https://bsc-dataseed1.binance.org','https://bsc-dataseed2.binance.org','https://bsc-dataseed3.binance.org','https://bsc-dataseed4.binance.org'];
   const saved=(CONFIG.rpcUrls||'').split(',').map(s=>s.trim()).filter(u=>u&&!/drpc\.org/i.test(u));
-  const urls=[...new Set(saved.concat(BACKUP))];
-  PROVIDER=makeRotatingProvider(urls);
+  const urls=[...new Set(BACKUP.concat(saved))];
+  PROVIDER=makeRotatingProvider(urls,'slml5admin_rpc_idx');
   tokenC=new ethers.Contract(CONFIG.contracts.token,ABI.token,PROVIDER);
   ipC=new ethers.Contract(CONFIG.contracts.ip,ABI.ip,PROVIDER);
   poolC=new ethers.Contract(CONFIG.contracts.pool,ABI.pool,PROVIDER);
