@@ -56,8 +56,25 @@ summary{cursor:pointer;color:var(--dim)}
 </style>
 </head>
 <body>
+<script>
+/* 全局错误横幅：任何 JS 错误都会显示在页面顶部（诊断用，v1.5） */
+window.addEventListener('error',function(ev){
+  try{
+    var b=document.getElementById('jsErrBanner');
+    if(!b){b=document.createElement('div');b.id='jsErrBanner';b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;background:#b91c1c;color:#fff;padding:10px 14px;font-size:13px;font-family:monospace';document.body.appendChild(b);}
+    b.textContent='⚠ JS错误: '+(ev.message||'未知')+'  @'+(ev.filename||'').split('/').pop()+':'+ev.lineno;
+  }catch(e){}
+});
+window.addEventListener('unhandledrejection',function(ev){
+  try{
+    var b=document.getElementById('jsErrBanner');
+    if(!b){b=document.createElement('div');b.id='jsErrBanner';b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;background:#b91c1c;color:#fff;padding:10px 14px;font-size:13px;font-family:monospace';document.body.appendChild(b);}
+    b.textContent='⚠ Promise异常: '+String(ev.reason&&ev.reason.message||ev.reason||'未知');
+  }catch(e){}
+});
+</script>
 <header>
-  <h1>NDX v5 管理后台</h1><span class="badge">六合约 · BSC</span>
+  <h1>NDX v5 管理后台</h1><span class="badge">六合约 · BSC · v1.5</span>
   <button id="connectBtn">连接钱包</button>
 </header>
 <div class="wrap">
@@ -1051,11 +1068,14 @@ async function wlGrantAll(){
   try{
     const bt=$('connectBtn');
     if(bt)bt.onclick=async()=>{
+      console.log('[admin-v5] 点击连接钱包');
+      bt.textContent='连接中…';bt.disabled=true;   // 按钮自身立即变化：任何情况下点击必有可见反应
       try{
         toast('连接钱包中…','warn');
         await ensureSigner();
         toast('已连接 '+shortAddr(ACCOUNT),'ok');
       }catch(e){toast(parseErr(e),'err');}
+      bt.textContent=ACCOUNT?shortAddr(ACCOUNT):'连接钱包';bt.disabled=false;
       refreshGate();refreshAll();
     };
   }catch(e){console.warn('connectBtn 绑定失败',e);}
