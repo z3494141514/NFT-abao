@@ -485,35 +485,63 @@ let tokenC,ipC,poolC,saleC,nftC,oracleC,usdtC;
 let usdtSymbol='USDT';
 
 function createReadProvider(providers){
-  let idx=0;
-  try{ // sticky：记住上次成功的节点，重开页面不再从死节点开始撞（国内网络关键优化）
-    const s=parseInt(localStorage.getItem('slml_rpc_idx')||'0',10);
-    if(Number.isInteger(s)&&s>=0&&s<providers.length)idx=s;
-  }catch(e){}
-  let current=providers[idx];
-  const rotate=()=>{idx=(idx+1)%providers.length;current=providers[idx];};
+  // 节点竞速版：钱包 + 前两个公共节点（当前网络实测最快）同时发请求，谁先回用谁；
+  // 三路全挂才走其余节点的串行轮换兜底。专治"钱包节点慢而不死拖累所有读取"。
+  const seen={__n:0};
+  const list=providers.filter(p=>{
+    let u=null;
+    try{u=(p.connection&&p.connection.url)||null;}catch(e){}
+    const k=u||('anon'+(seen.__n++));
+    if(seen[k])return false;
+    seen[k]=true;return true;
+  });
+  const racers=list.slice(0,3);
+  const backup=list.slice(3);
+  let bIdx=0;
   const withTimeout=p=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('rpc timeout')),4000))]);
-  return new Proxy(current,{
-    get(target,prop){
-      if(typeof current[prop]==='function'){
-        return (...args)=>{
-          const tryOne=async(prov,left)=>{
-            try{
-              const r=await withTimeout(prov[prop].apply(prov,args));
-              try{localStorage.setItem('slml_rpc_idx',String(idx));}catch(e){}
-              $('netBanner').style.display='none'; // 任一节点成功即恢复正常
-              return r;
-            }
-            catch(e){
-              if(left>1){rotate();return tryOne(current,left-1);} // 静默轮换（沿用旧版策略，不弹提示）
-              $('netBanner').style.display='block'; // 全部节点都失败才提示一次
-              throw e;
-            }
-          };
-          return tryOne(current,Math.min(providers.length,5));
-        };
+  const tryBackup=(prop,args,resolve,reject,lastErr)=>{
+    if(!backup.length){$('netBanner').style.display='block';reject(lastErr||new Error('all rpc failed'));return;}
+    const go=(prov,left)=>{
+      withTimeout(prov[prop].apply(prov,args)).then(r=>{
+        $('netBanner').style.display='none';resolve(r);
+      },e=>{
+        if(left>1){bIdx=(bIdx+1)%backup.length;go(backup[bIdx],left-1);}
+        else{$('netBanner').style.display='block';reject(lastErr||e);}
+      });
+    };
+    go(backup[0],Math.min(backup.length,5));
+  };
+  const raceCall=(prop,args)=>new Promise((resolve,reject)=>{
+    let left=racers.length,lastErr=null,settled=false;
+    if(!racers.length){tryBackup(prop,args,resolve,reject,new Error('no providers'));return;}
+    racers.forEach(prov=>{
+      try{
+        withTimeout(prov[prop].apply(prov,args)).then(r=>{
+          if(settled)return;
+          settled=true;
+          $('netBanner').style.display='none';
+          resolve(r);
+        },e=>{
+          lastErr=e;
+          if(--left===0&&!settled)tryBackup(prop,args,resolve,reject,lastErr);
+        });
+      }catch(e){
+        lastErr=e;
+        if(--left===0&&!settled)tryBackup(prop,args,resolve,reject,lastErr);
       }
-      return current[prop];
+    });
+  });
+  // 只拦截真正的 provider 读取方法；身份探测属性显式声明；其余属性透传给第一个真实 provider
+  const RACE_METHODS=['call','getBlockNumber','getBlock','getGasPrice','getBalance','getTransactionCount','getCode','getStorageAt','getTransaction','getTransactionReceipt','getLogs','getNetwork','resolveName','lookupAddress','estimateGas'];
+  return new Proxy({},{
+    get(target,prop){
+      if(typeof prop==='string'&&RACE_METHODS.indexOf(prop)>=0){
+        return (...args)=>raceCall(prop,args);
+      }
+      if(prop==='_isProvider')return true;
+      if(prop==='_isSigner')return undefined;
+      if(typeof prop==='string'&&prop==='then')return undefined;
+      return list[0]?list[0][prop]:undefined;
     }
   });
 }
