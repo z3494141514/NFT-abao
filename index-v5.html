@@ -342,6 +342,7 @@ nav .ni.on{color:var(--pri)}
         <div class="stat"><div class="k">在线卡牌</div><div class="v num" id="c_online">—</div></div>
         <div class="stat"><div class="k">池内 USDT</div><div class="v num" id="c_poolu">—</div></div>
       </div>
+      <div class="hint" id="c_pending" style="display:none;margin-top:8px"></div>
     </div>
     <div class="card">
       <h2><span class="ic">🃏</span> 购买卡牌<span class="tail">500U / 张</span></h2>
@@ -461,7 +462,7 @@ pool:[
  'function getPoolStats() view returns (uint256,uint256,uint256,uint256)','function activeCardCount() view returns (uint256)',
  'function getCardInfo(uint256) view returns (address,uint256,uint256,uint256,uint256,bool)',
  'function claim(uint256)','function claimBatch(uint256[])','function isCardHolder(address) view returns (bool)',
- 'function pendingSwapTokens() view returns (uint256)','function paused() view returns (bool)'
+ 'function pendingSwapTokens() view returns (uint256)','function lastFeeBalance() view returns (uint256)','function paused() view returns (bool)'
 ],
 sale:[
  'function mintCardPreLaunchBatch(uint256)','function mintCardPostLaunchBatch(uint256)',
@@ -1089,6 +1090,13 @@ async function refreshAll(){
   const ps=await callSafe(poolC,'getPoolStats');
   if(ps)activeCountNow=ps[3].toNumber();
   poolPendingTokens=(await callSafe(poolC,'pendingSwapTokens'))||BN.from(0);
+  // 把"未归集费币"（已到池合约但还没进 pendingSwapTokens 的买入税）并入口径：
+  // 让"预计/兑换分红/按钮可用性"与合约 claim 自带的兑换引信一致，不再被延迟记账骗成 0
+  try{
+    const pbal=await callSafe(tokenC,'balanceOf',CONFIG.contracts.pool);
+    const lfb=await callSafe(poolC,'lastFeeBalance');
+    if(pbal&&lfb&&pbal.gt(lfb))poolPendingTokens=poolPendingTokens.add(pbal.sub(lfb));
+  }catch(e){}
   launchedNow=!!(await callSafe(saleC,'launched'));
   const trading=await callSafe(tokenC,'tradingEnabled');
   if(trading!==null)isPreMode=!trading;
@@ -1173,6 +1181,12 @@ async function refreshCards(){
   $('c_post').textContent=po?po.toString():'—';
   $('c_online').textContent=activeCountNow+'/50';
   $('c_poolu').textContent=ps?fmt(ps[0])+' U':'—';
+  // 待兑换费币展示（含未归集部分；与旧版「待兑换 X」同口径）
+  const pendTxt=poolPendingTokens.isZero()?''
+    :'待兑换 '+Number(ethers.utils.formatUnits(poolPendingTokens,18)).toFixed(4)+' 枚'
+      +(priceNow?' ≈ 预计 '+Number(ethers.utils.formatUnits(poolPendingTokens.mul(priceNow).div(BN.from(10).pow(8)),18)).toFixed(2)+' U':'');
+  $('c_pending').textContent=pendTxt;
+  $('c_pending').style.display=pendTxt?'':'none';
   renderBuyModule();
   const btn=$('c_buy_btn');
   btn.disabled=isPreMode?(!pr||pr.isZero()):(lw||!launchedNow);

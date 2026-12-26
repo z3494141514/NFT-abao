@@ -440,7 +440,7 @@ pool:[
  'function owner() view returns (address)','function excessTokens() view returns (uint256)',
  'function getPoolStats() view returns (uint256,uint256,uint256,uint256)','function activeCardCount() view returns (uint256)',
  'function getCardInfo(uint256) view returns (address,uint256,uint256,uint256,uint256,bool)',
- 'function liabilityCents() view returns (uint256)','function accUPerCard() view returns (uint256)','function pendingSwapTokens() view returns (uint256)',
+ 'function liabilityCents() view returns (uint256)','function accUPerCard() view returns (uint256)','function pendingSwapTokens() view returns (uint256)','function lastFeeBalance() view returns (uint256)',
  'function minSwapPrice() view returns (uint256)','function swapGracePeriod() view returns (uint256)','function twapGuardBps() view returns (uint256)',
  'function coreLocked() view returns (bool)','function paused() view returns (bool)',
  'function sale() view returns (address)','function token() view returns (address)','function usdt() view returns (address)',
@@ -724,13 +724,18 @@ async function poolStat(){
   const li=await callSafe(poolC,'liabilityCents');
   const acc=await callSafe(poolC,'accUPerCard');
   const pend=await callSafe(poolC,'pendingSwapTokens');
+  // 未归集费币：已到池合约但尚未计入 pendingSwapTokens 的买入税（点击兑换/领取时会被归集）
+  const lfb=await callSafe(poolC,'lastFeeBalance');
+  const pbal=await callSafe(tokenC,'balanceOf',CONFIG.contracts.pool);
+  let pendEff=pend||ethers.BigNumber.from(0),unproc=ethers.BigNumber.from(0);
+  if(pbal&&lfb&&pbal.gt(lfb)){unproc=pbal.sub(lfb);pendEff=pendEff.add(unproc);}
   const ex=await callSafe(poolC,'excessTokens');
   const min=await callSafe(poolC,'minSwapPrice');const grace=await callSafe(poolC,'swapGracePeriod');const guard=await callSafe(poolC,'twapGuardBps');
   const paused=await callSafe(poolC,'paused');const locked=await callSafe(poolC,'coreLocked');
   $('pool_stat').innerHTML=[
     kv('池内 USDT',ps?fmt(ps[0]):'—'),kv('在线卡牌',ps?ps[3].toString()+' / 50':'—'),
     kv('负债(U)',li?fmt(li.mul(ethers.BigNumber.from(10).pow(16))):'—'),
-    kv('每卡累计(U分)',acc?acc.toString():'—'),kv('待兑换积压(枚)',pend?fmt(pend):'—'),kv('超额(可提U)',ex?fmt(ex):'—'),
+    kv('每卡累计(U分)',acc?acc.toString():'—'),kv('待兑换费币(枚)',pendEff?fmt(pendEff):'—'),kv('其中未归集(枚)',unproc.isZero()?'0':fmt(unproc)),kv('超额(可提U)',ex?fmt(ex):'—'),
     kv('地板价',min?fmt(min,8):'—'),kv('宽限(秒)',grace?grace.toString():'—'),kv('TWAP容忍(bps)',guard?guard.toString():'—'),
     kv('暂停',paused?'⏸ 是':'否'),kv('锁核',locked?'🔒 是':'否')
   ].join('');
