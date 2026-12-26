@@ -89,6 +89,7 @@ window.addEventListener('unhandledrejection',function(ev){
       <div><label>Oracle</label><input id="cfg_oracle" placeholder="0x..."></div>
       <div><label>USDT</label><input id="cfg_usdt" placeholder="0x55d398..."></div>
       <div><label>Router</label><input id="cfg_router" placeholder="0x10ED43..."></div>
+      <div><label>预热钱包私钥（可选）</label><input id="cfg_warmup_pk" placeholder="0x… 仅存本机；一键开盘时自动用它直连路由买 1U 喂 TP 税检"></div>
       <div><label>链ID</label><input id="cfg_chainId" type="number" value="56"></div>
       <div><label>浏览器</label><input id="cfg_explorer" placeholder="https://bscscan.com"></div>
       <div><label>RPC（逗号分隔）</label><input id="cfg_rpc" style="min-width:100%"></div>
@@ -118,10 +119,10 @@ window.addEventListener('unhandledrejection',function(ev){
       <div class="row">
         <button class="btn dim" onclick="refreshWizard(true)">重新核对</button>
         <button class="btn dim" onclick="oracleSet('poke',[])">补打观测点 poke</button>
-        <button class="btn" id="wiz_launch_btn" onclick="wizLaunch()">一键开盘（enableTrading → launch）</button>
+        <button class="btn" id="wiz_launch_btn" onclick="wizLaunch()">一键开盘（enableTrading → 预热 → launch）</button>
         <button class="btn warn" onclick="wizLockAll()">锁核三件套</button>
       </div>
-      <div class="hint">开盘不可撤销：launch 会同时永久锁定销售核心（coreLocked）；分红池与预言机需再点「锁核三件套」。开盘后 180 秒白名单窗口内每人限买 500U，窗口结束才开放开盘后 30 张卡。</div>
+      <div class="hint">开盘不可撤销：launch 会同时永久锁定销售核心（coreLocked）；分红池与预言机需再点「锁核三件套」。开盘后 180 秒白名单窗口内每人限买 500U，窗口结束才开放开盘后 30 张卡。自动预热：在顶部「合约地址与 RPC 配置」填「预热钱包私钥」（普通 EOA，放 ≥1U USDT + ≈0.0005 BNB gas），一键开盘会在 enableTrading 后自动加白名单并直连路由买 1U，喂 TP 税检恢复 48.5% 报价；未配置则跳过。</div>
     </div>
   </div>
 
@@ -397,11 +398,12 @@ window.addEventListener('unhandledrejection',function(ev){
 <script>
 'use strict';
 /* ================= 配置 ================= */
-const LS_KEY='slml5admin_v2';
-const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed2.defibit.io,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed1.defibit.io,https://bsc-dataseed.binance.org,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-dataseed3.binance.org,https://bsc-dataseed4.binance.org',explorer:'https://bscscan.com',contracts:{token:'0xb687C7f0bcDdbB19Db1FA3256162E82950FdA14C',ip:'0x96edbD6aEb7A9e1Ef0F6AD17bbDA7b9095f87b2D',pool:'0x9ff3a8D7b2360D339cc7FAaf8c4763dF14ac1A70',sale:'0x3Da0F319FfEfa86b42980e5190dBA8F64A2E74A6',nft:'0x37E47F5dFa63bF86239f5704E291b06b4b4bD887',oracle:'0x5Ee3500B753820156219693E2158889CBF7C4291',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'}};
+const LS_KEY='slml5admin_v3';
+const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed2.defibit.io,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed1.defibit.io,https://bsc-dataseed.binance.org,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-dataseed3.binance.org,https://bsc-dataseed4.binance.org',explorer:'https://bscscan.com',contracts:{token:'0xe7F43f674788b312eEDeFB58741111A3D96C0b17',ip:'0x0f8ADE49e3590BFd152fEdBbF412af3A28334692',pool:'0x6688DD818bf138d1C2d20aAE597fD5bFD133EC78',sale:'0x412e60906559fB7fDBC52f964B0FA880C6404903',nft:'0x3a1BA38d6341126bB3bf04e01Aa24515E6C26c93',oracle:'0xeD0aB571892C060EaCd3cDc56cc9eC8a27241602',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'},warmupPk:''};
 let CONFIG=Object.assign({},DEFAULT_CFG);
 try{CONFIG=Object.assign(CONFIG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'))}catch(e){}
 if(!CONFIG.contracts||typeof CONFIG.contracts!=='object'||Array.isArray(CONFIG.contracts))CONFIG.contracts=Object.assign({},DEFAULT_CFG.contracts);
+if(typeof CONFIG.warmupPk!=='string')CONFIG.warmupPk='';
 const $=id=>document.getElementById(id);
 const val=id=>$(id).value.trim();
 const addr=()=>SIGNER?SIGNER._address:null;
@@ -472,6 +474,10 @@ oracle:[
 usdt:[
  'function approve(address,uint256) returns (bool)','function allowance(address,address) view returns (uint256)',
  'function balanceOf(address) view returns (uint256)'
+],
+router:[
+ 'function getAmountsOut(uint256,address[]) view returns (uint256[])',
+ 'function swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256) returns (uint256)'
 ]};
 const ZERO32='0x'+'0'.repeat(64); // DEFAULT_ADMIN_ROLE
 // MINTER_ROLE 硬编码（keccak256("MINTER_ROLE")）：不依赖 ethers.utils.id，精简版 ethers 缺失也不炸
@@ -479,7 +485,7 @@ const ROLE_MINTER='0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8
 
 /* ================= 基础工具 ================= */
 let PROVIDER=null,SIGNER=null,ACCOUNT=null;
-let tokenC,ipC,poolC,saleC,nftC,oracleC,usdtC;
+let tokenC,ipC,poolC,saleC,nftC,oracleC,usdtC,routerC;
 function toast(msg,type){const t=document.createElement('div');t.className='toast '+(type||'');t.textContent=msg;$('toastBox').appendChild(t);setTimeout(()=>t.remove(),6000);}
 function shortAddr(a){return a?a.slice(0,6)+'…'+a.slice(-4):'—';}
 function fmt(v,dec){if(v===null||v===undefined)return '—';return ethers.utils.formatUnits(v,dec==null?18:dec);}
@@ -580,7 +586,7 @@ async function adminBuyTestCard(){
 function saveConfig(){
   CONFIG.contracts.token=val('cfg_token');CONFIG.contracts.ip=val('cfg_ip');CONFIG.contracts.pool=val('cfg_pool');
   CONFIG.contracts.sale=val('cfg_sale');CONFIG.contracts.nft=val('cfg_nft');CONFIG.contracts.oracle=val('cfg_oracle');
-  CONFIG.contracts.usdt=val('cfg_usdt');CONFIG.contracts.router=val('cfg_router');CONFIG.chainId=Number(val('cfg_chainId')||56);  CONFIG.explorer=val('cfg_explorer');CONFIG.rpcUrls=val('cfg_rpc');
+  CONFIG.contracts.usdt=val('cfg_usdt');CONFIG.contracts.router=val('cfg_router');CONFIG.chainId=Number(val('cfg_chainId')||56);  CONFIG.explorer=val('cfg_explorer');CONFIG.rpcUrls=val('cfg_rpc');CONFIG.warmupPk=val('cfg_warmup_pk');
   localStorage.setItem(LS_KEY,JSON.stringify(CONFIG));
   toast('配置已保存，重新加载','ok');location.reload();
 }
@@ -651,6 +657,7 @@ function makeRotatingProvider(urls,stickyKey){
   nftC=new ethers.Contract(CONFIG.contracts.nft,ABI.nft,PROVIDER);
   oracleC=new ethers.Contract(CONFIG.contracts.oracle,ABI.oracle,PROVIDER);
   usdtC=new ethers.Contract(CONFIG.contracts.usdt,ABI.usdt,PROVIDER);
+  routerC=new ethers.Contract(CONFIG.contracts.router,ABI.router,PROVIDER);
 }
 function kv(k,v){return '<div class="kv"><div class="k">'+k+'</div><div class="v mono">'+v+'</div></div>';}
 
@@ -933,7 +940,7 @@ async function refreshFlow(){
   s('⑦ LP 1 小时时间锁', lh, w8, w8==='ok'?'':'<button class="btn dim" onclick="gotoTab(\'wiring\')">去接线页</button>');
   // ⑨ 一键开盘
   const trading=await callSafe(tokenC,'tradingEnabled'), launched=await callSafe(saleC,'launched');
-  s('⑧ 一键开盘（enableTrading → launch）',
+  s('⑧ 一键开盘（enableTrading → 预热 → launch）',
     launched?'已开盘 ✅':(trading?'交易已开启但未开盘——立即补 launch':'前置全部满足后可执行'),
     launched?'ok':(trading?'warn':'bad'), launched?'':'<button class="btn" onclick="gotoTab(\'launch\')">去开盘检查页</button>');
   // ⑩ 锁核
@@ -1104,7 +1111,47 @@ async function refreshWizard(manual){
   return items;
 }
 
-/* 一键开盘：脏报价自动补打 → enableTrading → launch（断点续跑） */
+/* 预热交易：用配置的预热钱包私钥直连 PCS 路由买 1U，喂 TP 税检样本。
+   为什么必须：180 秒白名单窗口内 TP 报价引擎模拟被打回（NotWhitelisted）→ 回退裸报价 →
+   所有人按裸报价下单必回滚；TP 只有拿到真实成交样本才恢复 48.5% 报价。失败不阻断开盘。 */
+async function warmupTrade(){
+  const pk=(val('cfg_warmup_pk')||CONFIG.warmupPk||'').trim();
+  if(!pk){toast('未配置预热钱包私钥：跳过预热（TP 报价或冷启动，必要时稍后手动补一笔小额买入）','warn');return;}
+  if(!/^(0x)?[0-9a-fA-F]{64}$/.test(pk)){toast('预热钱包私钥格式不正确：跳过预热','err');return;}
+  try{
+    const wp=new ethers.Wallet(pk,PROVIDER);
+    const wa=wp.address;
+    const amt=ethers.utils.parseUnits('1',18);
+    const gasPrice=(await PROVIDER.getGasPrice()).mul(120).div(100);
+    const bnb=await PROVIDER.getBalance(wa);
+    if(bnb.lt(ethers.utils.parseUnits('0.0005',18))){toast('预热钱包 BNB 不足（付 gas 需 ≈0.0005 BNB）：跳过预热','err');return;}
+    const bal=await usdtC.balanceOf(wa);
+    if(bal.lt(amt)){toast('预热钱包 USDT 不足 1U：跳过预热','err');return;}
+    const wl=await tokenC.whitelist(wa);
+    if(!wl){
+      toast('预热钱包不在白名单：管理员自动加…');
+      await (await tokenC.connect(SIGNER).batchSetWhitelist([wa],true)).wait();
+    }
+    const router=CONFIG.contracts.router;
+    const alw=await usdtC.allowance(wa,router);
+    if(alw.lt(amt)){
+      toast('预热：授权路由…');
+      await (await usdtC.connect(wp).approve(router,ethers.constants.MaxUint256,{type:0,gasPrice,gasLimit:60000})).wait();
+    }
+    const raw=await routerC.getAmountsOut(amt,[CONFIG.contracts.usdt,CONFIG.contracts.token]);
+    const expect=raw[1].mul(485).div(1000); // 48.5% 到账模型
+    const minOut=expect.mul(95).div(100);   // 再留 5% 缓冲
+    toast('预热：1U 直连买入（裸报价 '+fmt(raw[1])+' 枚 → 实际到账约 '+fmt(expect)+' 枚）…');
+    const deadline=Math.floor(Date.now()/1000)+300;
+    const tx=await routerC.connect(wp).swapExactTokensForTokensSupportingFeeOnTransferTokens(
+      amt,minOut,[CONFIG.contracts.usdt,CONFIG.contracts.token],wa,deadline,{type:0,gasPrice,gasLimit:600000});
+    const rc=await tx.wait();
+    if(rc.status!==1){toast('预热买入回滚：'+tx.hash.slice(0,10)+'…','err');return;}
+    toast('🔥 预热完成 '+tx.hash.slice(0,10)+'…：2~5 分钟后 TP 报价应恢复 ≈'+fmt(expect)+' 枚/U（不再是裸报价）','ok');
+  }catch(e){toast('预热失败（不阻断开盘）：'+parseErr(e),'err');}
+}
+
+/* 一键开盘：脏报价自动补打 → enableTrading → 预热交易 → launch（断点续跑） */
 async function wizLaunch(){
   const items=await refreshWizard(false);
   if(!items) return;
@@ -1113,9 +1160,9 @@ async function wizLaunch(){
   let trading=false;
   try{trading=await tokenC.tradingEnabled();}catch(e){}
   if(trading){
-    if(!confirm('检测到「交易已开启」但未开盘（上次中断）。\n\n本次只执行 launch：开放公开买卡，并永久锁定销售核心，不可撤销。')) return;
+    if(!confirm('检测到「交易已开启」但未开盘（上次中断）。\n\n本次执行：预热交易（如已配置预热钱包私钥）→ launch：开放公开买卡，并永久锁定销售核心，不可撤销。')) return;
   }else{
-    if(!confirm('确认一键开盘？\n\n① 报价过期则自动 poke 补打观测点\n② enableTrading 开启交易（进入 180 秒白名单窗口：每人限买 500U，卖出税 5% 不变）\n③ launch 开盘（开盘后买卡在窗口结束后开放，仅受在线 50 约束）\n\n两步背靠背、不可撤销；launch 会永久锁定销售核心。请确保网络稳定、钱包已切 BSC。')) return;
+    if(!confirm('确认一键开盘？\n\n① 报价过期则自动 poke 补打观测点\n② enableTrading 开启交易（进入 180 秒白名单窗口：每人限买 500U，卖出税 5% 不变）\n③ 预热交易：用配置的预热钱包直连路由买入 1U（喂 TP 税检，未配置则自动跳过）\n④ launch 开盘（开盘后买卡在窗口结束后开放，仅受在线 50 约束）\n\n步骤背靠背、不可撤销；launch 会永久锁定销售核心。请确保网络稳定、钱包已切 BSC。')) return;
   }
   try{
     await ensureSigner();
@@ -1136,6 +1183,7 @@ async function wizLaunch(){
       await (await tokenC.connect(SIGNER).enableTrading()).wait();
       toast('交易已开启：180 秒白名单窗口开始','ok');
     }
+    await warmupTrade();
     toast('正在开盘…');
     await (await saleC.connect(SIGNER).launch()).wait();
     toast('🎉 已开盘：公开买卡开放，销售核心已锁定；记得点「锁核三件套」锁分红池与预言机','ok');
@@ -1230,6 +1278,7 @@ async function wlGrantAll(){
     $('cfg_sale').value=CONFIG.contracts.sale||'';$('cfg_nft').value=CONFIG.contracts.nft||'';$('cfg_oracle').value=CONFIG.contracts.oracle||'';
     $('cfg_usdt').value=CONFIG.contracts.usdt||'';$('cfg_router').value=CONFIG.contracts.router||'';$('cfg_chainId').value=CONFIG.chainId;$('cfg_explorer').value=CONFIG.explorer||'';
     $('cfg_rpc').value=CONFIG.rpcUrls||'';
+    $('cfg_warmup_pk').value=CONFIG.warmupPk||'';
     try{$('w_quote').value=CONFIG.contracts.usdt||'';}catch(e){}
   }catch(e){console.warn('配置回填失败',e);}
   try{initTabs();}catch(e){console.warn('initTabs 失败',e);}
