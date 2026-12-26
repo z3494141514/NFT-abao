@@ -103,7 +103,7 @@ window.addEventListener('unhandledrejection',function(ev){
   <!-- 部署流程主线 -->
   <div class="sec" data-sec="flow">
     <div class="card"><h2>🚀 部署流程总览（按 ①→⑪ 顺序走，每步链上实时核对）</h2>
-      <div class="hint">一图流：部署合约 → 填地址 → 接线 → 池核修正 → 交易对+预言机 → 划拨储备 → 预言机引导 → 卖开盘前 20 张 → 等 LP 1 小时锁 → 一键开盘 → 锁核 → 日常运营</div>
+      <div class="hint">一图流：部署合约 → 填地址 → 接线 → 池核修正 → 交易对+预言机 → 划拨储备 → 预言机引导 → 卖开盘前 20 张 → 等 LP 时间锁 → 一键开盘 → 锁核 → 日常运营</div>
       <div class="wiz" id="flow_list"><div class="wiz-item warn"><span class="ic">…</span><span><span class="lb">读取中</span></span></div></div>
     </div>
   </div>
@@ -111,7 +111,7 @@ window.addEventListener('unhandledrejection',function(ev){
   <!-- 开盘检查 -->
   <div class="sec" data-sec="launch">
     <div class="card"><h2>开盘前检查清单（链上实时核对）</h2>
-      <div class="hint">顺序：接线完成 → setLpPair → 等满 1 小时时间锁 → poke 三次（首末跨度 ≥180 秒，最后一次在开启交易前 180 秒内）→ 本页「一键开盘」。任一 ✗ 项都会让链上调用直接回滚，先修再开。</div>
+      <div class="hint">顺序：接线完成 → setLpPair → 等 LP 时间锁到期（生产 1 小时 / 测试 60 秒）→ poke 三次（首末跨度 ≥180 秒，最后一次在开启交易前 180 秒内）→ 本页「一键开盘」。任一 ✗ 项都会让链上调用直接回滚，先修再开。</div>
       <div class="wiz" id="wiz_list" style="margin-top:12px"><div class="wiz-item warn"><span class="ic">…</span><span><span class="lb">读取中</span></span></div></div>
       <div class="wiz-sum" id="wiz_sum">—</div>
     </div>
@@ -399,8 +399,8 @@ window.addEventListener('unhandledrejection',function(ev){
 <script>
 'use strict';
 /* ================= 配置 ================= */
-const LS_KEY='slml5admin_v4';
-const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed2.defibit.io,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed1.defibit.io,https://bsc-dataseed.binance.org,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-dataseed3.binance.org,https://bsc-dataseed4.binance.org',explorer:'https://bscscan.com',contracts:{token:'0xFEc0eAAb4Ab638031689461BbDEb57E67B6af8B3',ip:'0xa0f7982B756df4920ed30CBDBA0F791792Eb4A33',pool:'0x0c38467c5868F5D4BBCf9a5FFcF5aEf1BDA769D4',sale:'0x7F42a04b756D66Db4946cb0Fb4E6aE8F0d0544a8',nft:'0x9F8f5C98b0e79467d4E618D12cf4686b417e8E46',oracle:'0x59c0dc8a23406D2E23D01eF14E1b3300665D9b93',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'},warmupPk:''};
+const LS_KEY='slml5admin_v5';
+const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed2.defibit.io,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed1.defibit.io,https://bsc-dataseed.binance.org,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-dataseed3.binance.org,https://bsc-dataseed4.binance.org',explorer:'https://bscscan.com',contracts:{token:'0x51d7D4aaf10bcE7De389dcbEd52ebFCEB4bCCeAd',ip:'0x6d08c970865c9bBa9b738Fee771805B5944Bb2aF',pool:'0x0d0f7c5988441293b50547Ae255203C82B82413E',sale:'0x1719a8E6AD5047980755FeA4214BA4508079a14e',nft:'0x601f6f8753440c9E453Df8123c63Bb16705BEa40',oracle:'0xE1a037ec356478D3307F68Aa90627Cb6c069CCAa',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'},warmupPk:''};
 let CONFIG=Object.assign({},DEFAULT_CFG);
 try{CONFIG=Object.assign(CONFIG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'))}catch(e){}
 if(!CONFIG.contracts||typeof CONFIG.contracts!=='object'||Array.isArray(CONFIG.contracts))CONFIG.contracts=Object.assign({},DEFAULT_CFG.contracts);
@@ -938,7 +938,7 @@ async function refreshFlow(){
     w8=left<=0?'ok':'warn';
     lh=left<=0?'时间锁已到期':'还需等待 '+left+' 秒（约 '+Math.ceil(left/60)+' 分钟）';
   }else lh='setLpPair 尚未执行';
-  s('⑦ LP 1 小时时间锁', lh, w8, w8==='ok'?'':'<button class="btn dim" onclick="gotoTab(\'wiring\')">去接线页</button>');
+  s('⑦ LP 时间锁', lh, w8, w8==='ok'?'':'<button class="btn dim" onclick="gotoTab(\'wiring\')">去接线页</button>');
   // ⑨ 一键开盘
   const trading=await callSafe(tokenC,'tradingEnabled'), launched=await callSafe(saleC,'launched');
   s('⑧ 一键开盘（enableTrading → 预热 → launch）',
@@ -988,7 +988,7 @@ async function refreshWizard(manual){
       add('主交易对 = Token/USDT 确定性地址', same?'ok':'bad',
         same?shortAddr(pa):('当前主对 '+shortAddr(pair)+' ≠ 预期 '+shortAddr(pa)+'：预售加池必回滚 pair not whitelisted，请按 pairAddress 重设 setLpPair'));
     }
-    add('LP 1 小时时间锁已到期', pairEff<=now?'ok':'bad',
+    add('LP 时间锁已到期', pairEff<=now?'ok':'bad',
       pairEff<=now?('生效于 '+fmtTs(pairEff)):('生效于 '+fmtTs(pairEff)+'，还需等 '+Math.max(0,pairEff-now)+' 秒'));
   }
   const qt=await callSafe(tokenC,'quoteToken');
