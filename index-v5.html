@@ -271,9 +271,19 @@ nav .ni.on{color:var(--pri)}
 })();
 </script>
 <header>
-  <div class="logo"><span class="mark">SL</span><span>SLML<span class="sub">持有即得 · 每秒释放 · v1.6</span></span></div>
+  <div class="logo"><img id="hd_logo" alt="SLML" src="" style="width:34px;height:34px;border-radius:50%;object-fit:cover;box-shadow:0 6px 14px rgba(91,91,240,.4);display:block"><span>SLML<span class="sub">持有即得 · 每秒释放 · v1.6</span></span></div>
   <button id="connectBtn">连接</button>
 </header>
+<script>
+/* 左上角 logo 复用开屏海报同一张图（避免重复内嵌 base64） */
+(function(){
+  try{
+    var imgs=document.querySelectorAll('.sp-logo-card img');
+    var hd=document.getElementById('hd_logo');
+    if(imgs.length&&hd)hd.src=imgs[0].src;
+  }catch(e){}
+})();
+</script>
 <div id="netBanner">网络不稳定，正在自动切换节点…</div>
 
 <div class="app">
@@ -336,7 +346,7 @@ nav .ni.on{color:var(--pri)}
   <div class="sec" data-sec="swap">
     <div class="card">
       <h2><span class="ic">🌊</span> 流动池<span class="tail">PancakeSwap V2 · SLML / USDT</span></h2>
-      <div class="mini2">
+      <div class="grid4">
         <div class="stat"><div class="k">池内 USDT</div><div class="v num" id="sw_poolu">—</div></div>
         <div class="stat"><div class="k">池内 SLML</div><div class="v num" id="sw_poolt">—</div></div>
         <div class="stat gold"><div class="k">现价</div><div class="v num" id="sw_price">—</div></div>
@@ -388,15 +398,6 @@ nav .ni.on{color:var(--pri)}
       <button class="btn gold" id="sw_approve" style="margin-top:12px;display:none" onclick="doApprove()">授权</button>
       <button class="btn gold" id="sw_go" style="margin-top:12px" onclick="doSwap()">买入</button>
       <div class="hint" id="sw_note" style="margin-top:10px">—</div>
-    </div>
-
-    <div class="card">
-      <h2><span class="ic">📐</span> 到账口径<span class="tail">每一笔都按链上真实模拟</span></h2>
-      <div class="tip"><span class="tip-ic">💡</span><div>
-        <b>买入</b>：3% 税进卡牌分红 → 剩余 48.5% 即时到账（标记币，送 2 倍配额）→ 48.5% 沉淀留池（链上可见 SedimentAddedToPool 记录）。<br>
-        <b>卖出</b>：5% 税在转出额内扣（1% 销毁 / 1% 运营 / 3% 沿上级链发持卡人）→ 实收 95% 按池价计价 → Max 可一次卖光。<br>
-        <b>报价引擎</b>：以你本人地址做 eth_call 模拟真实到账，minOut 按实到 ×(1−滑点) 设置——不依赖任何聚合器税检，PancakeSwap 官网报 K 错误的路由问题在这里不存在。
-      </div></div>
     </div>
   </div>
 
