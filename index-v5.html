@@ -930,22 +930,27 @@ const SWAP_ERR={
   [ethers.utils.id('SkimProtected()').slice(0,10)]:'池子超额保护触发（有人刚捐赠未同步），稍后重试',
 };
 function swapErrMsg(e){
-  try{
-    const body=e&&e.error&&e.error.body?JSON.parse(e.error.body):null;
-    const d=(body&&body.error&&body.error.data)||(e&&e.error&&e.error.data)||'';
-    if(d){
-      const s=d.slice(0,10);
-      if(SWAP_ERR[s])return SWAP_ERR[s];
-      if(s==='0x08c379a0'){
-        try{
-          const m=ethers.utils.defaultAbiCoder.decode(['string'],'0x'+d.slice(10))[0];
-          if(/INSUFFICIENT_OUTPUT_AMOUNT/i.test(m))return '价格已变动，请重试';
-          if(/approve race/i.test(m))return '授权状态异常：请先撤销旧授权（approve 0）再重试';
-          return m;
-        }catch(_){}
-      }
-    }
-  }catch(_){}
+  // 兼容多种错误形态：自定义错误选择器 / Error(string) / reason / error.message
+  let m='';
+  if(e&&e.error&&e.error.data){
+    m=String(e.error.data);
+    try{ m=ethers.utils.toUtf8String(e.error.data); }catch(_){}
+    try{ m=ethers.utils.defaultAbiCoder.decode(['string'],e.error.data.slice(10))[0]; }catch(_){}
+  }
+  if(!m&&e&&e.reason)m=String(e.reason);
+  if(!m&&e&&e.error&&e.error.message)m=String(e.error.message);
+  if(!m&&e&&e.message)m=String(e.message);
+  const s=String(m);
+  const sel=s.slice(0,10);
+  if(SWAP_ERR[sel])return SWAP_ERR[sel];
+  if(/TradingNotEnabled/.test(s))return '尚未开盘：交易未开启，请等开盘后再操作';
+  if(/NotWhitelisted/.test(s))return '白名单窗口内，当前地址不在白名单，请等倒计时结束';
+  if(/WhitelistCapExceeded/.test(s))return '白名单窗口内累计买入已超 500U 限额';
+  if(/SkimProtected/.test(s))return '池子超额保护触发（有人刚捐赠未同步），稍后重试';
+  if(/TRANSFER_FROM_FAILED/.test(s))return 'USDT 授权或余额不足，请先充值并授权后重试';
+  if(/INSUFFICIENT_OUTPUT_AMOUNT/.test(s))return '价格已变动，请重试';
+  if(/exceeds (balance|allowance)/i.test(s))return '余额或授权不足，请检查后重试';
+  if(/approve race/i.test(s))return '授权状态异常：请先撤销旧授权（approve 0）再重试';
   return null;
 }
 async function doSwap(){
@@ -956,6 +961,18 @@ async function doSwap(){
     if(!amtTxt){ toast('请输入数量','err'); return; }
     const amt=ethers.utils.parseUnits(amtTxt,18);
     if(amt.lte(0)){ toast('数量无效','err'); return; }
+    // 硬性前置（直接读链，不依赖错误解码）：未开盘 / 白名单窗口
+    const trading=await callSafe(tokenC,'tradingEnabled');
+    if(trading===false){ setSwapStage(null); toast('尚未开盘：交易未开启，请等开盘后再操作','err'); return; }
+    if(swapMode==='buy'){
+      try{
+        const lw=await callSafe(tokenC,'launchWindowActive');
+        if(lw===true){
+          const wl=await callSafe(tokenC,'whitelist',userAddress);
+          if(wl===false){ setSwapStage(null); toast('白名单窗口内，当前地址不在白名单，请等倒计时结束','err'); return; }
+        }
+      }catch(e){}
+    }
     const path=swapMode==='buy'?[CONFIG.contracts.usdt,CONFIG.contracts.token]:[CONFIG.contracts.token,CONFIG.contracts.usdt];
     setSwapStage('报价中…',true);
     let rawQ=null;
