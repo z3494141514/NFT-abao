@@ -119,10 +119,11 @@ window.addEventListener('unhandledrejection',function(ev){
       <div class="row">
         <button class="btn dim" onclick="refreshWizard(true)">重新核对</button>
         <button class="btn dim" onclick="oracleSet('poke',[])">补打观测点 poke</button>
+        <button class="btn dim" onclick="warmupPrep()">预热预检（提前加白名单+授权）</button>
         <button class="btn" id="wiz_launch_btn" onclick="wizLaunch()">一键开盘（enableTrading → 预热 → launch）</button>
         <button class="btn warn" onclick="wizLockAll()">锁核三件套</button>
       </div>
-      <div class="hint">开盘不可撤销：launch 会同时永久锁定销售核心（coreLocked）；分红池与预言机需再点「锁核三件套」。开盘后 180 秒白名单窗口内每人限买 500U，窗口结束才开放开盘后 30 张卡。自动预热：在顶部「合约地址与 RPC 配置」填「预热钱包私钥」（普通 EOA，放 ≥1U USDT + ≈0.0005 BNB gas），一键开盘会在 enableTrading 后自动加白名单并直连路由买 1U，喂 TP 税检恢复 48.5% 报价；未配置则跳过。</div>
+      <div class="hint">开盘不可撤销：launch 会同时永久锁定销售核心（coreLocked）；分红池与预言机需再点「锁核三件套」。开盘后 180 秒白名单窗口内每人限买 500U，窗口结束才开放开盘后 30 张卡。自动预热：在顶部「合约地址与 RPC 配置」填「预热钱包私钥」（普通 EOA，放 ≥1U USDT + ≈0.0005 BNB gas），一键开盘会在 enableTrading 后自动直连路由买 1U，喂 TP 税检恢复 48.5% 报价；未配置则跳过。想快：开盘前先点「预热预检」提前把加白名单+授权做完，开盘时预热只剩一笔买入。</div>
     </div>
   </div>
 
@@ -1109,6 +1110,37 @@ async function refreshWizard(manual){
   if(btn) btn.disabled=!!launched||bad>0;
   if(manual) toast(bad>0?('检查完成：'+bad+' 项未通过'):('检查完成：'+(warn>0?warn+' 项提示':'全部通过')), bad>0?'err':'ok');
   return items;
+}
+
+/* 预热预检：把能在开盘前做完的两步提前做掉（管理员加白名单 + 预热钱包授权路由），
+   一键开盘时的预热只剩一笔 1U 买入（约 10 秒），不拖开盘节奏。 */
+async function warmupPrep(){
+  const pk=(val('cfg_warmup_pk')||CONFIG.warmupPk||'').trim();
+  if(!pk){toast('请先在顶部「合约地址与 RPC 配置」填写预热钱包私钥','err');return;}
+  if(!/^(0x)?[0-9a-fA-F]{64}$/.test(pk)){toast('预热钱包私钥格式不正确','err');return;}
+  try{
+    await ensureSigner();
+    const wp=new ethers.Wallet(pk,PROVIDER);
+    const wa=wp.address;
+    const gasPrice=(await PROVIDER.getGasPrice()).mul(120).div(100);
+    const wl=await tokenC.whitelist(wa);
+    if(!wl){
+      toast('① 管理员加白名单（钱包确认）…');
+      await (await tokenC.connect(SIGNER).batchSetWhitelist([wa],true)).wait();
+      toast('① 白名单 ✅','ok');
+    }else{toast('① 白名单已就绪 ✅');}
+    const alw=await usdtC.allowance(wa,CONFIG.contracts.router);
+    if(alw.lt(ethers.utils.parseUnits('1',18))){
+      toast('② 预热钱包授权路由（本机私钥直发，无需弹窗）…');
+      await (await usdtC.connect(wp).approve(CONFIG.contracts.router,ethers.constants.MaxUint256,{type:0,gasPrice,gasLimit:60000})).wait();
+      toast('② 授权 ✅','ok');
+    }else{toast('② 授权已就绪 ✅');}
+    const u=await usdtC.balanceOf(wa);
+    const b=await PROVIDER.getBalance(wa);
+    if(u.lt(ethers.utils.parseUnits('1',18))){toast('⚠️ 预热钱包 USDT 不足 1U：充币后重新预检','err');return;}
+    if(b.lt(ethers.utils.parseUnits('0.0005',18))){toast('⚠️ 预热钱包 BNB 不足（gas）：充 ≈0.0005 BNB 后重新预检','err');return;}
+    toast('🔥 预热就绪（'+shortAddr(wa)+'）：一键开盘时只剩一笔 1U 买入，约 10 秒','ok');
+  }catch(e){toast('预检失败：'+parseErr(e),'err');}
 }
 
 /* 预热交易：用配置的预热钱包私钥直连 PCS 路由买 1U，喂 TP 税检样本。
