@@ -923,6 +923,31 @@ function setMax(){
   if(bal&&bal.gt(0))$('sw_amt').value=ethers.utils.formatUnits(bal,18);
   scheduleQuote();
 }
+const SWAP_ERR={
+  [ethers.utils.id('TradingNotEnabled()').slice(0,10)]:'尚未开盘：交易未开启，请等开盘后再操作',
+  [ethers.utils.id('NotWhitelisted()').slice(0,10)]:'白名单窗口内，当前地址不在白名单，请等倒计时结束',
+  [ethers.utils.id('WhitelistCapExceeded()').slice(0,10)]:'白名单窗口内累计买入已超 500U 限额',
+  [ethers.utils.id('SkimProtected()').slice(0,10)]:'池子超额保护触发（有人刚捐赠未同步），稍后重试',
+};
+function swapErrMsg(e){
+  try{
+    const body=e&&e.error&&e.error.body?JSON.parse(e.error.body):null;
+    const d=(body&&body.error&&body.error.data)||(e&&e.error&&e.error.data)||'';
+    if(d){
+      const s=d.slice(0,10);
+      if(SWAP_ERR[s])return SWAP_ERR[s];
+      if(s==='0x08c379a0'){
+        try{
+          const m=ethers.utils.defaultAbiCoder.decode(['string'],'0x'+d.slice(10))[0];
+          if(/INSUFFICIENT_OUTPUT_AMOUNT/i.test(m))return '价格已变动，请重试';
+          if(/approve race/i.test(m))return '授权状态异常：请先撤销旧授权（approve 0）再重试';
+          return m;
+        }catch(_){}
+      }
+    }
+  }catch(_){}
+  return null;
+}
 async function doSwap(){
   if(swapBusy)return;
   try{
@@ -936,12 +961,17 @@ async function doSwap(){
     let rawQ=null;
     try{ const ra=await routerC.getAmountsOut(amt,path); rawQ=ra[1]; }catch(e){}
     if(!rawQ){ setSwapStage(null); toast('报价失败：池子未就绪或储备不足','err'); return; }
-    // N7：eth_call 仅预检（窗口/授权），不取返回值（Pancake 该函数返回 0 字节）
+    // N7：eth_call 预检——未开盘/白名单等硬性条件直接给出明确提示
+    let preErr=null;
     try{
       const data=ethers.utils.id('swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)').slice(0,10)+
         ethers.utils.defaultAbiCoder.encode(['uint256','uint256','address[]','address','uint256'],[amt,0,path,userAddress,Math.floor(Date.now()/1000)+300]).slice(2);
       await readProvider.call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
-    }catch(e){}
+    }catch(e){ preErr=e; }
+    if(preErr){
+      const m=swapErrMsg(preErr);
+      if(m&&!/价格已变动/.test(m)){ setSwapStage(null); toast(m,'err'); return; }
+    }
     // 一键授权（像 TP：授权不足自动先授权，再交易）
     const need=swapMode==='buy'?swapApprovedU:swapApprovedT;
     if(!need||need.lt(amt)){
@@ -970,7 +1000,7 @@ async function doSwap(){
     let gasL=null;
     try{
       gasL=await c.estimateGas.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline);
-    }catch(e){ setSwapStage(null); toast('价格已变动或条件不满足，请重试','err'); return; }
+    }catch(e){ setSwapStage(null); toast(swapErrMsg(e)||'价格已变动或条件不满足，请重试','err'); return; }
     setSwapStage('等待钱包确认…',true);
     const gp=await readProvider.getGasPrice();
     const tx=await c.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline,{gasLimit:gasL.mul(130).div(100),gasPrice:gp.mul(120).div(100)});
