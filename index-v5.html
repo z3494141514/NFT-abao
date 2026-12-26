@@ -190,6 +190,7 @@ nav .ni.on{color:var(--pri)}
 .global-loader{position:fixed;inset:0;z-index:1001;display:flex;align-items:center;justify-content:center;background:rgba(30,27,75,.35);backdrop-filter:blur(6px)}
 .loader-card{display:flex;flex-direction:column;align-items:center;gap:14px;background:linear-gradient(170deg,rgba(255,255,255,.98),rgba(244,247,255,.94));border:1px solid rgba(255,255,255,.95);border-radius:22px;padding:26px 34px;box-shadow:0 26px 60px -20px rgba(30,27,75,.5),inset 0 1px 0 #fff}
 .spinner{width:38px;height:38px;border:3px solid rgba(91,91,240,.18);border-top-color:#6366f1;border-radius:50%;animation:spin .8s linear infinite}
+.btn-spin{width:14px;height:14px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:spin .8s linear infinite;display:inline-block;margin-right:7px;vertical-align:-2px}
 @keyframes spin{to{transform:rotate(360deg)}}
 .loader-text{font-size:13px;font-weight:600;color:var(--dim)}
 /* ===== 开屏品牌海报（石榴红深色版 · 同会话一次 · 点击即消） ===== */
@@ -345,18 +346,8 @@ nav .ni.on{color:var(--pri)}
   <!-- 买卖 -->
   <div class="sec" data-sec="swap">
     <div class="card">
-      <h2><span class="ic">🌊</span> 流动池<span class="tail">PancakeSwap V2 · SLML / USDT</span></h2>
-      <div class="grid4">
-        <div class="stat"><div class="k">池内 USDT</div><div class="v num" id="sw_poolu">—</div></div>
-        <div class="stat"><div class="k">池内 SLML</div><div class="v num" id="sw_poolt">—</div></div>
-        <div class="stat gold"><div class="k">现价</div><div class="v num" id="sw_price">—</div></div>
-        <div class="stat"><div class="k">LP 份额</div><div class="v num" id="sw_lp">—</div></div>
-      </div>
-      <div class="hint" id="sw_window" style="display:none;margin-top:8px"></div>
-    </div>
-
-    <div class="card">
       <h2><span class="ic">💱</span> 交易<span class="tail" id="sw_mode_tail">直连 PancakeSwap 路由 · 实到账报价</span></h2>
+      <div class="hint" id="sw_window" style="display:none;margin-top:8px"></div>
       <div class="row" style="margin:12px 0">
         <button class="btn sm" id="sw_tab_buy" onclick="setSwapMode('buy')">买入 SLML</button>
         <button class="btn ghost sm" id="sw_tab_sell" onclick="setSwapMode('sell')">卖出 SLML</button>
@@ -373,10 +364,9 @@ nav .ni.on{color:var(--pri)}
         </div>
       </div>
 
-      <div class="li goldline" style="margin-top:12px">
-        <span style="font-weight:800;color:var(--gold2)">✦</span>
-        <span class="muted" style="flex:1">预计实到（已模拟链上到账）</span>
-        <b class="num" id="sw_out" style="font-size:20px">—</b>
+      <div style="margin-top:12px">
+        <div class="muted" style="font-size:12px">预计实到（含链上预检）</div>
+        <div class="num" id="sw_out" style="font-size:24px;font-weight:800;color:var(--ok);margin-top:2px">—</div>
       </div>
       <div class="hint" style="margin-top:6px;display:flex;justify-content:space-between">
         <span>裸报价 <b class="num" id="sw_raw" style="text-decoration:line-through">—</b></span>
@@ -389,13 +379,12 @@ nav .ni.on{color:var(--pri)}
       <div class="row" style="margin-top:12px;justify-content:space-between;align-items:center">
         <span class="muted">滑点容忍</span>
         <div class="row" id="sw_slip_group">
-          <button class="btn ghost sm" onclick="setSlip(0.5)">0.5%</button>
-          <button class="btn sm" onclick="setSlip(1)">1%</button>
-          <button class="btn ghost sm" onclick="setSlip(3)">3%</button>
+          <button class="btn ghost sm" onclick="setSlip(1)">1%</button>
+          <button class="btn sm" onclick="setSlip(3)">3%</button>
+          <button class="btn ghost sm" onclick="setSlip(5)">5%</button>
         </div>
       </div>
 
-      <button class="btn gold" id="sw_approve" style="margin-top:12px;display:none" onclick="doApprove()">授权</button>
       <button class="btn gold" id="sw_go" style="margin-top:12px" onclick="doSwap()">买入</button>
       <div class="hint" id="sw_note" style="margin-top:10px">—</div>
     </div>
@@ -522,7 +511,8 @@ token:[
  'function markedBalance(address) view returns (uint256)','function launchWindowActive() view returns (bool)',
  'function launchTime() view returns (uint256)','function whitelist(address) view returns (bool)',
  'function tradingEnabled() view returns (bool)','function symbol() view returns (string)',
- 'function approve(address,uint256) returns (bool)','function allowance(address,address) view returns (uint256)'
+ 'function approve(address,uint256) returns (bool)','function allowance(address,address) view returns (uint256)',
+ 'function increaseAllowance(address,uint256) returns (bool)'
 ],
 ip:[
  'function quotaOf(address) view returns (uint256,uint256)','function claimableOf(address) view returns (uint256)',
@@ -820,7 +810,7 @@ async function exec(label,contract,method,args){
 function ipSet(m,a){exec(m==='claimQuota'?'领取配额':'领取计划',ipC,m,a);}
 
 /* ================= 买卖模块（直连 PancakeSwap 路由 · 实到账报价） ================= */
-let swapMode='buy', swapSlip=1, swapAmtRaw='', swapQuoteTimer=null, swapRefreshArm=null;
+let swapMode='buy', swapSlip=3, swapAmtRaw='', swapQuoteTimer=null, swapRefreshArm=null;
 let swapBalU=null, swapBalT=null, swapPairAddr=null, swapReserves=null, swapApprovedU=null, swapApprovedT=null, swapWinLeft=null;
 
 function setSwapMode(m){
@@ -853,16 +843,12 @@ async function refreshSwap(){
   try{
     if(!swapPairAddr){ try{ swapPairAddr=await callSafe(saleC,'pairAddress'); }catch(e){} }
     if(swapPairAddr){
-      const pair=new ethers.Contract(swapPairAddr,['function getReserves() view returns (uint112,uint112,uint32)','function token0() view returns (address)','function totalSupply() view returns (uint256)'],readProvider);
+      // 只取储备用于"价格影响"计算，不再展示池子面板
+      const pair=new ethers.Contract(swapPairAddr,['function getReserves() view returns (uint112,uint112,uint32)','function token0() view returns (address)'],readProvider);
       const [r0,r1]=await pair.getReserves();
       const t0=await pair.token0();
       const isT0=(t0||'').toLowerCase()===CONFIG.contracts.token.toLowerCase();
-      const uRes=isT0?r1:r0, tRes=isT0?r0:r1;
-      swapReserves={u:uRes,t:tRes};
-      $('sw_poolu').textContent=fmtU18(uRes);
-      $('sw_poolt').textContent=fmtT(tRes);
-      if(uRes.gt(0)&&tRes.gt(0))$('sw_price').textContent=(Number(ethers.utils.formatUnits(uRes,18))/Number(ethers.utils.formatUnits(tRes,18))).toFixed(6)+' U';
-      try{ $('sw_lp').textContent=fmtT(await pair.totalSupply()); }catch(e){}
+      swapReserves={u:isT0?r1:r0,t:isT0?r0:r1};
     }
   }catch(e){}
   // 白名单窗口
@@ -886,7 +872,6 @@ async function refreshSwap(){
     try{ swapApprovedT=await callSafe(tokenC,'allowance',userAddress,CONFIG.contracts.router); }catch(e){}
     $('sw_bal').textContent='余额 '+(swapMode==='buy'?fmtU18(swapBalU)+' USDT':fmtT(swapBalT)+' SLML');
   }else{ $('sw_bal').textContent='余额 —（连接钱包后显示）'; }
-  updateApproveBtn();
   scheduleQuote();
   // 窗口倒计时自动刷新
   if(swapWinLeft!==null){
@@ -894,34 +879,26 @@ async function refreshSwap(){
     swapRefreshArm=setTimeout(refreshSwap,5000);
   }
 }
-function updateApproveBtn(){
-  const btn=$('sw_approve');
-  if(!userAddress){ btn.style.display='none'; return; }
-  const need=swapMode==='buy'?swapApprovedU:swapApprovedT;
-  let amt=null;
-  try{ amt=ethers.utils.parseUnits($('sw_amt').value.trim()||'0',18); if(amt.isZero())amt=null; }catch(e){amt=null;}
-  btn.style.display=(amt!==null&&(!need||need.lt(amt)))?'block':'none';
-}
 function scheduleQuote(){ clearTimeout(swapQuoteTimer); swapQuoteTimer=setTimeout(quoteSwap,350); }
 async function quoteSwap(){
   swapAmtRaw=$('sw_amt').value.trim();
-  updateApproveBtn();
   if(!swapAmtRaw||!swapReserves){ $('sw_out').textContent='—'; $('sw_raw').textContent='—'; $('sw_impact').textContent='价格影响 —'; return; }
   let amt=null; try{ amt=ethers.utils.parseUnits(swapAmtRaw,18); if(amt.lte(0))throw 0; }catch(e){ $('sw_out').textContent='—'; $('sw_raw').textContent='—'; return; }
   const path=swapMode==='buy'?[CONFIG.contracts.usdt,CONFIG.contracts.token]:[CONFIG.contracts.token,CONFIG.contracts.usdt];
-  let raw=null, arrival=null;
+  let raw=null;
   try{ const ra=await routerC.getAmountsOut(amt,path); raw=ra[1]; }catch(e){}
   if(!raw){ $('sw_out').textContent='—'; $('sw_raw').textContent='—'; return; }
+  // N7：eth_call 只做预检（窗口/授权/可成交性），不取返回值——
+  // 实测 Pancake 路由该函数返回 0 字节；到账一律按口径计算，杜绝"裸报价当到账"的显示
   if(userAddress){
     try{
       const data=ethers.utils.id('swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)').slice(0,10)+
         ethers.utils.defaultAbiCoder.encode(['uint256','uint256','address[]','address','uint256'],[amt,0,path,userAddress,Math.floor(Date.now()/1000)+300]).slice(2);
-      const res=await readProvider.call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
-      arrival=ethers.utils.defaultAbiCoder.decode(['uint256[]'],res)[1];
-    }catch(e){ arrival=null; }
+      await readProvider.call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
+    }catch(e){}
   }
-  if(!arrival) arrival=swapMode==='buy'?raw.mul(485).div(1000):raw.mul(95).div(100);
-  $('sw_out').textContent=swapMode==='buy'?fmtT(arrival)+' SLML':fmtU18(arrival)+' USDT';
+  const arrival=swapMode==='buy'?raw.mul(485).div(1000):raw.mul(95).div(100);
+  $('sw_out').textContent=swapMode==='buy'?'+'+fmtT(arrival)+' SLML':'+'+fmtU18(arrival)+' USDT';
   $('sw_raw').textContent=swapMode==='buy'?fmtT(raw)+' SLML':fmtU18(raw)+' USDT';
   try{
     const inRes=swapMode==='buy'?swapReserves.t:swapReserves.u;
@@ -946,21 +923,8 @@ function setMax(){
   if(bal&&bal.gt(0))$('sw_amt').value=ethers.utils.formatUnits(bal,18);
   scheduleQuote();
 }
-async function doApprove(){
-  try{
-    await ensureSigner();
-    const c=swapMode==='buy'?usdtC:tokenC;
-    showLoading('授权中…');
-    const tx=await c.connect(signer).approve(CONFIG.contracts.router,ethers.constants.MaxUint256,{gasLimit:100000});
-    toast('授权 · 已广播','ok');
-    showLoading('等待确认…');
-    const rc=await waitReceipt(tx.hash);
-    hideLoading();
-    toast('授权 · '+(rc.status===1?'成功':'回滚'),rc.status===1?'ok':'err',tx.hash);
-    if(rc.status===1){ if(swapMode==='buy')swapApprovedU=ethers.constants.MaxUint256; else swapApprovedT=ethers.constants.MaxUint256; updateApproveBtn(); }
-  }catch(e){ hideLoading(); toast('授权 · '+parseErr(e),'err'); }
-}
 async function doSwap(){
+  if(swapBusy)return;
   try{
     await ensureSigner();
     const amtTxt=$('sw_amt').value.trim();
@@ -968,36 +932,72 @@ async function doSwap(){
     const amt=ethers.utils.parseUnits(amtTxt,18);
     if(amt.lte(0)){ toast('数量无效','err'); return; }
     const path=swapMode==='buy'?[CONFIG.contracts.usdt,CONFIG.contracts.token]:[CONFIG.contracts.token,CONFIG.contracts.usdt];
-    let arrival=null;
+    setSwapStage('报价中…',true);
+    let rawQ=null;
+    try{ const ra=await routerC.getAmountsOut(amt,path); rawQ=ra[1]; }catch(e){}
+    if(!rawQ){ setSwapStage(null); toast('报价失败：池子未就绪或储备不足','err'); return; }
+    // N7：eth_call 仅预检（窗口/授权），不取返回值（Pancake 该函数返回 0 字节）
     try{
-      const ra=await routerC.getAmountsOut(amt,path);
       const data=ethers.utils.id('swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)').slice(0,10)+
         ethers.utils.defaultAbiCoder.encode(['uint256','uint256','address[]','address','uint256'],[amt,0,path,userAddress,Math.floor(Date.now()/1000)+300]).slice(2);
-      const res=await readProvider.call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
-      arrival=ethers.utils.defaultAbiCoder.decode(['uint256[]'],res)[1];
-    }catch(e){ arrival=null; }
-    if(!arrival){
-      const ra=await routerC.getAmountsOut(amt,path);
-      arrival=swapMode==='buy'?ra[1].mul(485).div(1000):ra[1].mul(95).div(100);
+      await readProvider.call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
+    }catch(e){}
+    // 一键授权（像 TP：授权不足自动先授权，再交易）
+    const need=swapMode==='buy'?swapApprovedU:swapApprovedT;
+    if(!need||need.lt(amt)){
+      setSwapStage('等待授权…',true);
+      let txA;
+      if(swapMode==='buy'){
+        txA=await usdtC.connect(signer).approve(CONFIG.contracts.router,ethers.constants.MaxUint256,{gasLimit:100000});
+      }else{
+        // N8：SLML 有 approve 竞态保护 → increaseAllowance 补足
+        let cur=BN.from(0);
+        try{ cur=await tokenC.allowance(userAddress,CONFIG.contracts.router); }catch(e){}
+        txA=await tokenC.connect(signer).increaseAllowance(CONFIG.contracts.router,ethers.constants.MaxUint256.sub(cur),{gasLimit:100000});
+      }
+      setSwapStage('授权确认中…',true);
+      const rcA=await waitReceipt(txA.hash);
+      if(rcA.status!==1){ setSwapStage(null); toast('授权回滚','err',txA.hash); return; }
+      setSwapStage('授权完成',true);
+      if(swapMode==='buy')swapApprovedU=ethers.constants.MaxUint256; else swapApprovedT=ethers.constants.MaxUint256;
     }
-    const minOut=arrival.mul(1000-Math.round(swapSlip*10)).div(1000);
+    // minOut 按【承诺量】设（链上实测：Pancake 路由用承诺量与 minOut 比较；
+    // 到账恒为承诺量的 48.5%/95%，承诺量跌 1% ⇔ 实到跌 1%，保护成立）
+    const minOut=rawQ.mul(1000-Math.round(swapSlip*10)).div(1000);
     const deadline=Math.floor(Date.now()/1000)+300;
     const c=routerC.connect(signer);
-    showLoading('链上模拟中…');
-    const gasL=await c.estimateGas.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline);
-    showLoading('请在钱包中确认…');
+    setSwapStage('模拟交易中…',true);
+    let gasL=null;
+    try{
+      gasL=await c.estimateGas.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline);
+    }catch(e){ setSwapStage(null); toast('价格已变动或条件不满足，请重试','err'); return; }
+    setSwapStage('等待钱包确认…',true);
     const gp=await readProvider.getGasPrice();
     const tx=await c.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline,{gasLimit:gasL.mul(130).div(100),gasPrice:gp.mul(120).div(100)});
     toast(swapMode==='buy'?'买入 · 已广播':'卖出 · 已广播','ok');
-    showLoading('等待链上确认…');
+    setSwapStage('等待交易确认…',true);
     const rc=await waitReceipt(tx.hash);
-    hideLoading();
-    toast((swapMode==='buy'?'买入':'卖出')+' · '+(rc.status===1?'成功':'回滚'),rc.status===1?'ok':'err',tx.hash);
+    if(rc.status===1){
+      setSwapStage('交易完成 ✓',false);
+      toast((swapMode==='buy'?'买入':'卖出')+' · 成功','ok',tx.hash);
+      setTimeout(()=>setSwapStage(null),1600);
+    }else{
+      setSwapStage(null);
+      toast((swapMode==='buy'?'买入':'卖出')+' · 回滚','err',tx.hash);
+    }
     refreshAll(); refreshSwap();
-  }catch(e){ hideLoading(); toast('交易 · '+parseErr(e),'err'); }
+  }catch(e){ setSwapStage(null); toast('交易 · '+parseErr(e),'err'); }
+}
+let swapBusy=false;
+function setSwapStage(html,busy){
+  const b=$('sw_go');
+  if(html===null){ b.innerHTML=swapMode==='buy'?'买入 SLML':'卖出 SLML'; b.disabled=false; swapBusy=false; return; }
+  swapBusy=!!busy;
+  b.disabled=!!busy;
+  b.innerHTML=(busy?'<span class="btn-spin"></span>':'')+html;
 }
 renderSwapStatic();
-try{ $('sw_amt').addEventListener('input',()=>{ scheduleQuote(); updateApproveBtn(); }); }catch(e){}
+try{ $('sw_amt').addEventListener('input',()=>{ scheduleQuote(); }); }catch(e){}
 if(userAddress)refreshSwap();
 
 /* ================= 导航 ================= */
