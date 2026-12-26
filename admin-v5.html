@@ -399,8 +399,8 @@ window.addEventListener('unhandledrejection',function(ev){
 <script>
 'use strict';
 /* ================= 配置 ================= */
-const LS_KEY='slml5admin_v3';
-const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed2.defibit.io,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed1.defibit.io,https://bsc-dataseed.binance.org,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-dataseed3.binance.org,https://bsc-dataseed4.binance.org',explorer:'https://bscscan.com',contracts:{token:'0xe7F43f674788b312eEDeFB58741111A3D96C0b17',ip:'0x0f8ADE49e3590BFd152fEdBbF412af3A28334692',pool:'0x6688DD818bf138d1C2d20aAE597fD5bFD133EC78',sale:'0x412e60906559fB7fDBC52f964B0FA880C6404903',nft:'0x3a1BA38d6341126bB3bf04e01Aa24515E6C26c93',oracle:'0xeD0aB571892C060EaCd3cDc56cc9eC8a27241602',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'},warmupPk:''};
+const LS_KEY='slml5admin_v4';
+const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed2.defibit.io,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed1.defibit.io,https://bsc-dataseed.binance.org,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-dataseed3.binance.org,https://bsc-dataseed4.binance.org',explorer:'https://bscscan.com',contracts:{token:'0xFEc0eAAb4Ab638031689461BbDEb57E67B6af8B3',ip:'0xa0f7982B756df4920ed30CBDBA0F791792Eb4A33',pool:'0x0c38467c5868F5D4BBCf9a5FFcF5aEf1BDA769D4',sale:'0x7F42a04b756D66Db4946cb0Fb4E6aE8F0d0544a8',nft:'0x9F8f5C98b0e79467d4E618D12cf4686b417e8E46',oracle:'0x59c0dc8a23406D2E23D01eF14E1b3300665D9b93',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'},warmupPk:''};
 let CONFIG=Object.assign({},DEFAULT_CFG);
 try{CONFIG=Object.assign(CONFIG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'))}catch(e){}
 if(!CONFIG.contracts||typeof CONFIG.contracts!=='object'||Array.isArray(CONFIG.contracts))CONFIG.contracts=Object.assign({},DEFAULT_CFG.contracts);
