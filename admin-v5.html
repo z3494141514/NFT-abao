@@ -397,8 +397,8 @@ window.addEventListener('unhandledrejection',function(ev){
 <script>
 'use strict';
 /* ================= 配置 ================= */
-const LS_KEY='slml5admin_v1';
-const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed2.defibit.io,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed1.defibit.io,https://bsc-dataseed.binance.org,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-dataseed3.binance.org,https://bsc-dataseed4.binance.org',explorer:'https://bscscan.com',contracts:{token:'',ip:'',pool:'',sale:'',nft:'',oracle:'',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'}};
+const LS_KEY='slml5admin_v2';
+const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed2.defibit.io,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed1.defibit.io,https://bsc-dataseed.binance.org,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-dataseed3.binance.org,https://bsc-dataseed4.binance.org',explorer:'https://bscscan.com',contracts:{token:'0xb687C7f0bcDdbB19Db1FA3256162E82950FdA14C',ip:'0x96edbD6aEb7A9e1Ef0F6AD17bbDA7b9095f87b2D',pool:'0x9ff3a8D7b2360D339cc7FAaf8c4763dF14ac1A70',sale:'0x3Da0F319FfEfa86b42980e5190dBA8F64A2E74A6',nft:'0x37E47F5dFa63bF86239f5704E291b06b4b4bD887',oracle:'0x5Ee3500B753820156219693E2158889CBF7C4291',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'}};
 let CONFIG=Object.assign({},DEFAULT_CFG);
 try{CONFIG=Object.assign(CONFIG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'))}catch(e){}
 if(!CONFIG.contracts||typeof CONFIG.contracts!=='object'||Array.isArray(CONFIG.contracts))CONFIG.contracts=Object.assign({},DEFAULT_CFG.contracts);
