@@ -397,8 +397,8 @@ window.addEventListener('unhandledrejection',function(ev){
 <script>
 'use strict';
 /* ================= 配置 ================= */
-const LS_KEY='slml5admin_v5';
-const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed2.defibit.io,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed1.defibit.io,https://bsc-dataseed.binance.org,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-dataseed3.binance.org,https://bsc-dataseed4.binance.org',explorer:'https://bscscan.com',contracts:{token:'0x51d7D4aaf10bcE7De389dcbEd52ebFCEB4bCCeAd',ip:'0x6d08c970865c9bBa9b738Fee771805B5944Bb2aF',pool:'0x0d0f7c5988441293b50547Ae255203C82B82413E',sale:'0x1719a8E6AD5047980755FeA4214BA4508079a14e',nft:'0x601f6f8753440c9E453Df8123c63Bb16705BEa40',oracle:'0xE1a037ec356478D3307F68Aa90627Cb6c069CCAa',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'}};
+const LS_KEY='slml5admin_v6';
+const DEFAULT_CFG={chainId:56,rpcUrls:'https://bsc-dataseed2.defibit.io,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed1.defibit.io,https://bsc-dataseed.binance.org,https://bsc-dataseed1.binance.org,https://bsc-dataseed2.binance.org,https://bsc-dataseed3.binance.org,https://bsc-dataseed4.binance.org',explorer:'https://bscscan.com',contracts:{token:'0xC4C39A5850b7B4A43914A20b3E48D441E934d3a5',ip:'0x27D4E4aC0D53e155B31cb2A4909251F12bD5CDB1',pool:'0xF029f8cfFaE2744258288Befc724276E3fb44bC6',sale:'0xdefCF60A387F8E8f40675900682af6eA9409EbE2',nft:'0x1D74EeE9934449F1980aeEBC91e0bF76d5546c01',oracle:'0x1584bf42e64d8A834074057759237B6B4624E6b8',usdt:'0x55d398326f99059fF775485246999027B3197955',router:'0x10ED43C718714eb63d5aA57B78B54704E256024E'}};
 let CONFIG=Object.assign({},DEFAULT_CFG);
 try{CONFIG=Object.assign(CONFIG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'))}catch(e){}
 if(!CONFIG.contracts||typeof CONFIG.contracts!=='object'||Array.isArray(CONFIG.contracts))CONFIG.contracts=Object.assign({},DEFAULT_CFG.contracts);
