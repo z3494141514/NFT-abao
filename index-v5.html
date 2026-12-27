@@ -1130,7 +1130,10 @@ async function doSwap(){
       // 旧价报价=每次必回滚；发送仍由钱包签名
       let gasL=null, estErr=null;
       try{
-        gasL=await routerPubC().estimateGas.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline);
+        // 关键：必须显式带 from。routerPubC 绑的是公共节点、无 signer，
+        // 不传 from 时会用空地址估 gas → TransferHelper: TRANSFER_FROM_FAILED（误报成授权不足）
+        gasL=await routerPubC().estimateGas.swapExactTokensForTokensSupportingFeeOnTransferTokens(
+          amt,minOut,path,userAddress,deadline,{from:userAddress});
       }catch(e){ estErr=e; }
       if(gasL===null){
         const m=swapErrMsg(estErr);
