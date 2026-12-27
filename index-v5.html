@@ -880,13 +880,37 @@ async function refreshSwap(){
   }
 }
 function scheduleQuote(){ clearTimeout(swapQuoteTimer); swapQuoteTimer=setTimeout(quoteSwap,350); }
+/* 买卖专用公共节点（报价/模拟/估 gas 只用公共节点：钱包内置节点可能滞后，旧价报价=必然回滚） */
+let publicProvider=null, routerPub=null;
+function qp(){
+  if(publicProvider)return publicProvider;
+  const nodes=(CONFIG.rpcUrls||'').split(',').map(s=>s.trim()).filter(u=>u&&!/localhost|127\.0\.0\.1/i.test(u));
+  if(!nodes.length)nodes.push('https://bsc-dataseed2.defibit.io');
+  let idx=0;
+  let cur=new ethers.providers.JsonRpcProvider(nodes[0],CONFIG.chainId);
+  publicProvider=new Proxy(cur,{get(t,p){
+    if(typeof cur[p]==='function')return (...a)=>{
+      const go=async(prov,left)=>{
+        try{ return await Promise.race([prov[p](...a), new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),6000))]); }
+        catch(e){ if(left>1){ idx=(idx+1)%nodes.length; cur=new ethers.providers.JsonRpcProvider(nodes[idx],CONFIG.chainId); return go(cur,left-1); } throw e; }
+      };
+      return go(cur,2);
+    };
+    return cur[p];
+  }});
+  return publicProvider;
+}
+function routerPubC(){
+  if(!routerPub)routerPub=new ethers.Contract(CONFIG.contracts.router,ABI.router,qp());
+  return routerPub;
+}
 async function quoteSwap(){
   swapAmtRaw=$('sw_amt').value.trim();
   if(!swapAmtRaw||!swapReserves){ $('sw_out').textContent='—'; $('sw_raw').textContent='—'; $('sw_impact').textContent='价格影响 —'; return; }
   let amt=null; try{ amt=ethers.utils.parseUnits(swapAmtRaw,18); if(amt.lte(0))throw 0; }catch(e){ $('sw_out').textContent='—'; $('sw_raw').textContent='—'; return; }
   const path=swapMode==='buy'?[CONFIG.contracts.usdt,CONFIG.contracts.token]:[CONFIG.contracts.token,CONFIG.contracts.usdt];
   let raw=null;
-  try{ const ra=await routerC.getAmountsOut(amt,path); raw=ra[1]; }catch(e){}
+  try{ const ra=await routerPubC().getAmountsOut(amt,path); raw=ra[1]; }catch(e){}
   if(!raw){ $('sw_out').textContent='—'; $('sw_raw').textContent='—'; return; }
   // N7：eth_call 只做预检（窗口/授权/可成交性），不取返回值——
   // 实测 Pancake 路由该函数返回 0 字节；到账一律按口径计算，杜绝"裸报价当到账"的显示
@@ -894,7 +918,7 @@ async function quoteSwap(){
     try{
       const data=ethers.utils.id('swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)').slice(0,10)+
         ethers.utils.defaultAbiCoder.encode(['uint256','uint256','address[]','address','uint256'],[amt,0,path,userAddress,Math.floor(Date.now()/1000)+300]).slice(2);
-      await readProvider.call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
+      await qp().call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
     }catch(e){}
   }
   const arrival=swapMode==='buy'?raw.mul(485).div(1000):raw.mul(95).div(100);
@@ -999,14 +1023,14 @@ async function doSwap(){
     for(let attempt=1;attempt<=3;attempt++){
       setSwapStage(attempt===1?'报价中…':('价格已变动，自动重试 '+attempt+'/3…'),true);
       let rawQ=null;
-      try{ const ra=await routerC.getAmountsOut(amt,path); rawQ=ra[1]; }catch(e){}
+      try{ const ra=await routerPubC().getAmountsOut(amt,path); rawQ=ra[1]; }catch(e){}
       if(!rawQ){ setSwapStage(null); toast('报价失败：池子未就绪或储备不足','err'); return; }
-      // N7：eth_call 预检——未开盘/白名单等硬性条件直接给出明确提示
+      // N7：eth_call 预检——未开盘/白名单等硬性条件直接给出明确提示（走公共节点）
       let preErr=null;
       try{
         const data=ethers.utils.id('swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)').slice(0,10)+
           ethers.utils.defaultAbiCoder.encode(['uint256','uint256','address[]','address','uint256'],[amt,0,path,userAddress,deadline]).slice(2);
-        await readProvider.call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
+        await qp().call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
       }catch(e){ preErr=e; }
       if(preErr){
         const m=swapErrMsg(preErr);
@@ -1017,11 +1041,11 @@ async function doSwap(){
       const slipEff=attempt===3?Math.max(swapSlip,5):swapSlip;
       const minOut=rawQ.mul(1000-Math.round(slipEff*10)).div(1000);
       setSwapStage(attempt===1?'模拟交易中…':'重试模拟中…',true);
-      // 关键：estimateGas 走【公共节点】而非钱包节点——TP 等内置钱包的节点可能滞后/状态不同，
-      // 会误判回滚；发送仍由钱包签名
+      // 关键：报价与估 gas 都走【公共节点】而非钱包节点——TP 等内置钱包的节点可能滞后/状态不同，
+      // 旧价报价=每次必回滚；发送仍由钱包签名
       let gasL=null, estErr=null;
       try{
-        gasL=await routerC.estimateGas.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline);
+        gasL=await routerPubC().estimateGas.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline);
       }catch(e){ estErr=e; }
       if(gasL===null){
         const m=swapErrMsg(estErr);
@@ -1029,7 +1053,7 @@ async function doSwap(){
         setSwapStage(null); toast(m||'价格已变动或条件不满足，请重试','err'); return;
       }
       setSwapStage('等待钱包确认…',true);
-      const gp=await readProvider.getGasPrice();
+      const gp=await qp().getGasPrice();
       const tx=await c.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline,{gasLimit:gasL.mul(130).div(100),gasPrice:gp.mul(120).div(100)});
       toast(swapMode==='buy'?'买入 · 已广播':'卖出 · 已广播','ok');
       setSwapStage('等待交易确认…',true);
