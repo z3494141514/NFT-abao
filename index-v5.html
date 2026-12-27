@@ -775,14 +775,16 @@ function applyDisconnected(){
 
 async function ensureSigner(){
   if(!window.ethereum)throw new Error('未检测到钱包，请用内置 DApp 浏览器的钱包打开');
-  if(!signer){
-    await switchChain(); // 沿用旧版：先对齐 BSC 主网再要账户
-    provider=new ethers.providers.Web3Provider(window.ethereum,'any');
-    await provider.send('eth_requestAccounts',[]);
-    signer=provider.getSigner();
-    const a=await signer.getAddress();
-    await applyConnected(a);
+  if(signer){
+    // 钱包切了账户但没发 accountsChanged（TP 偶发）→ 旧 signer 与新账户错位，强制重建
+    try{ const sa=await signer.getAddress(); if(sa===userAddress)return signer; }catch(e){}
   }
+  await switchChain(); // 沿用旧版：先对齐 BSC 主网再要账户
+  provider=new ethers.providers.Web3Provider(window.ethereum,'any');
+  await provider.send('eth_requestAccounts',[]);
+  signer=provider.getSigner();
+  const a=await signer.getAddress();
+  await applyConnected(a);
   return signer;
 }
 async function exec(label,contract,method,args){
@@ -971,11 +973,58 @@ function swapErrMsg(e){
   if(/NotWhitelisted/.test(s))return '白名单窗口内，当前地址不在白名单，请等倒计时结束';
   if(/WhitelistCapExceeded/.test(s))return '白名单窗口内累计买入已超 500U 限额';
   if(/SkimProtected/.test(s))return '池子超额保护触发（有人刚捐赠未同步），稍后重试';
-  if(/TRANSFER_FROM_FAILED/.test(s))return 'USDT 授权或余额不足，请先充值并授权后重试';
+  if(/TRANSFER_FROM_FAILED/.test(s))return swapMode==='buy'
+    ?'USDT 余额或授权不足：请确认 BSC 链上 USDT 余额，并在授权后重试'
+    :'SLML 转出失败：请检查 SLML 余额、授权或标记额度后重试';
   if(/INSUFFICIENT_OUTPUT_AMOUNT/.test(s))return '价格已变动，请重试';
   if(/exceeds (balance|allowance)/i.test(s))return '余额或授权不足，请检查后重试';
   if(/approve race/i.test(s))return '授权状态异常：请先撤销旧授权（approve 0）再重试';
   return null;
+}
+/* 一键授权（链上现查 + 钱包确认 + 公共节点同步）：
+ * 修复两处缺陷——①不再用内存缓存决定要不要授权（撤销/换设备/面板陈旧都能现查兜住）；
+ * ②钱包节点拿到回执 ≠ 公共节点已同步（BSC 3s/块），轮询公共节点 allowance 直到覆盖本笔 */
+async function ensureApprovalFor(spendToken,amt){
+  const allow=await callSafe(spendToken,'allowance',userAddress,CONFIG.contracts.router);
+  if(allow&&allow.gte(amt))return true;
+  setSwapStage('等待授权…',true);
+  let txA;
+  if(spendToken===usdtC){
+    txA=await usdtC.connect(signer).approve(CONFIG.contracts.router,ethers.constants.MaxUint256,{gasLimit:100000});
+  }else{
+    // N8：SLML 有 approve 竞态保护 → increaseAllowance 补足
+    let cur=BN.from(0);
+    try{ cur=await callSafe(tokenC,'allowance',userAddress,CONFIG.contracts.router); }catch(e){}
+    txA=await tokenC.connect(signer).increaseAllowance(CONFIG.contracts.router,ethers.constants.MaxUint256.sub(cur),{gasLimit:100000});
+  }
+  setSwapStage('授权确认中…',true);
+  const rcA=await waitReceipt(txA.hash);
+  if(rcA.status!==1){ setSwapStage(null); toast('授权回滚','err',txA.hash); return false; }
+  setSwapStage('授权链上同步中…',true);
+  for(let i=0;i<12;i++){
+    const a=await callSafe(spendToken,'allowance',userAddress,CONFIG.contracts.router);
+    if(a&&a.gte(amt)){ setSwapStage('授权完成',true); return true; }
+    await new Promise(r=>setTimeout(r,1000));
+  }
+  setSwapStage(null);
+  toast('授权已提交，但公共节点尚未同步，请稍后重试','err');
+  return false;
+}
+/* BSC 公共节点会把回滚数据当作 eth_call 的“成功返回值”返回（不抛异常）——
+ * try/catch 预检因此失效，必须嗅探返回值：空=成功；Error(string)=0x08c379a0 前缀；
+ * 单 32 字节词可能是 uint 成功返回，也可能是无参自定义错误选择器（查 SWAP_ERR 区分） */
+function swapSniffRevert(ret){
+  if(!ret||ret==='0x'||ret.length<=2)return null; // 空返回=成功（实测 Pancake 该函数返回 0 字节）
+  if(ret.length===66){
+    const m=SWAP_ERR[ret.slice(0,10)];
+    if(m)return {reason:ret};
+    return null;
+  }
+  if(ret.slice(0,10)==='0x08c379a0'){
+    try{ return {reason:ethers.utils.defaultAbiCoder.decode(['string'],'0x'+ret.slice(10))[0]}; }
+    catch(_){ return {reason:ret}; }
+  }
+  return {reason:ret};
 }
 async function doSwap(){
   if(swapBusy)return;
@@ -998,25 +1047,20 @@ async function doSwap(){
       }catch(e){}
     }
     const path=swapMode==='buy'?[CONFIG.contracts.usdt,CONFIG.contracts.token]:[CONFIG.contracts.token,CONFIG.contracts.usdt];
-    // 一键授权（像 TP：授权不足自动先授权，再交易；只做一次）
-    const need=swapMode==='buy'?swapApprovedU:swapApprovedT;
-    if(!need||need.lt(amt)){
-      setSwapStage('等待授权…',true);
-      let txA;
-      if(swapMode==='buy'){
-        txA=await usdtC.connect(signer).approve(CONFIG.contracts.router,ethers.constants.MaxUint256,{gasLimit:100000});
-      }else{
-        // N8：SLML 有 approve 竞态保护 → increaseAllowance 补足
-        let cur=BN.from(0);
-        try{ cur=await tokenC.allowance(userAddress,CONFIG.contracts.router); }catch(e){}
-        txA=await tokenC.connect(signer).increaseAllowance(CONFIG.contracts.router,ethers.constants.MaxUint256.sub(cur),{gasLimit:100000});
-      }
-      setSwapStage('授权确认中…',true);
-      const rcA=await waitReceipt(txA.hash);
-      if(rcA.status!==1){ setSwapStage(null); toast('授权回滚','err',txA.hash); return; }
-      setSwapStage('授权完成',true);
-      if(swapMode==='buy')swapApprovedU=ethers.constants.MaxUint256; else swapApprovedT=ethers.constants.MaxUint256;
+    const spendToken=swapMode==='buy'?usdtC:tokenC;
+    // 余额/授权一律【现查链上公共节点】，不信任内存缓存（防撤销授权/换设备/面板陈旧值）
+    const bal=await callSafe(spendToken,'balanceOf',userAddress);
+    if(bal&&bal.lt(amt)){
+      setSwapStage(null);
+      toast(swapMode==='buy'
+        ?'USDT 余额不足：BSC 链上实际 '+fmtU18(bal)+' USDT，本次买入 '+fmtU18(amt)+' USDT（在别的链上的 U 请先跨到 BSC）'
+        :'SLML 余额不足：链上实际 '+fmtT(bal)+'，本次卖出 '+fmtT(amt),'err');
+      return;
     }
+    if(swapMode==='buy')swapBalU=bal; else swapBalT=bal;
+    $('sw_bal').textContent='余额 '+(swapMode==='buy'?(bal?fmtU18(bal)+' USDT':'—'):(bal?fmtT(bal)+' SLML':'—'));
+    // 一键授权（像 TP：授权不足自动先授权，再交易；只做一次）
+    if(!(await ensureApprovalFor(spendToken,amt)))return;
     const deadline=Math.floor(Date.now()/1000)+300;
     const c=routerC.connect(signer);
     // 报价→模拟→发送：薄池价格每秒在动，失败自动用新报价重试（最多 3 击，末击放宽滑点到 ≥5%）
@@ -1025,16 +1069,25 @@ async function doSwap(){
       let rawQ=null;
       try{ const ra=await routerPubC().getAmountsOut(amt,path); rawQ=ra[1]; }catch(e){}
       if(!rawQ){ setSwapStage(null); toast('报价失败：池子未就绪或储备不足','err'); return; }
-      // N7：eth_call 预检——未开盘/白名单等硬性条件直接给出明确提示（走公共节点）
+      // N7：eth_call 预检——未开盘/白名单等硬性条件直接给出明确提示（走公共节点）。
+      // 注意：BSC 公共节点会把「回滚数据」当成功返回值返回（不抛异常），必须嗅探返回值
       let preErr=null;
       try{
         const data=ethers.utils.id('swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)').slice(0,10)+
           ethers.utils.defaultAbiCoder.encode(['uint256','uint256','address[]','address','uint256'],[amt,0,path,userAddress,deadline]).slice(2);
-        await qp().call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
+        const ret=await qp().call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
+        preErr=swapSniffRevert(ret);
       }catch(e){ preErr=e; }
       if(preErr){
         const m=swapErrMsg(preErr);
-        if(m&&!/价格已变动/.test(m)){ setSwapStage(null); toast(m,'err'); return; }
+        if(m&&!/价格已变动/.test(m)){
+          // 授权/余额类失败：现查 allowance，不足就补授权后继续（授权类错误不再一次判死）
+          if(attempt<3&&/TRANSFER_FROM_FAILED|授权|余额不足/i.test(m)){
+            const a=await callSafe(spendToken,'allowance',userAddress,CONFIG.contracts.router);
+            if(!a||a.lt(amt)){ if(!(await ensureApprovalFor(spendToken,amt)))return; continue; }
+          }
+          setSwapStage(null); toast(m,'err'); return;
+        }
       }
       // minOut 按【承诺量】设（链上实测：Pancake 路由用承诺量与 minOut 比较）；
       // 末击把滑点放宽到 ≥5%，兜住薄池剧烈波动
@@ -1050,6 +1103,10 @@ async function doSwap(){
       if(gasL===null){
         const m=swapErrMsg(estErr);
         if(m&&/价格已变动/.test(m)){ if(attempt<3)continue; setSwapStage(null); toast('价格波动过大：请调高滑点（当前 '+swapSlip+'%）或稍后再试','err'); return; }
+        if(attempt<3&&/TRANSFER_FROM_FAILED|授权|余额不足/i.test(m)){
+          const a=await callSafe(spendToken,'allowance',userAddress,CONFIG.contracts.router);
+          if(!a||a.lt(amt)){ if(!(await ensureApprovalFor(spendToken,amt)))return; continue; }
+        }
         setSwapStage(null); toast(m||'价格已变动或条件不满足，请重试','err'); return;
       }
       setSwapStage('等待钱包确认…',true);
@@ -1444,7 +1501,12 @@ async function refreshAll(){
   launchedNow=!!(await callSafe(saleC,'launched'));
   const trading=await callSafe(tokenC,'tradingEnabled');
   if(trading!==null)isPreMode=!trading;
-  if(userAddress){await refreshQuota();await refreshCards();}
+  if(userAddress){
+    await refreshQuota();await refreshCards();
+    // 面板余额/授权不能停在连接时刻的旧值：15s 轮询时同步刷新买卖面板（仅当停留在买卖页）
+    const s=document.querySelector('.sec[data-sec="swap"]');
+    if(s&&s.classList.contains('active'))refreshSwap();
+  }
   else{syncClaimAnim(null);}
 }
 /* ================= 可领取数字丝滑动画（精确版） =================
