@@ -923,7 +923,14 @@ async function quoteSwap(){
       await qp().call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
     }catch(e){}
   }
-  const arrival=swapMode==='buy'?raw.mul(485).div(1000):raw.mul(95).div(100);
+  let arrival=null;
+  if(swapMode==='buy'){
+    arrival=raw.mul(485).div(1000);
+  }else{
+    // 卖出实到 = 税后 95% 入池的报价（AMM 非线性，不能拿 raw×95% 近似，实测差 3.3%）
+    try{ arrival=(await routerPubC().getAmountsOut(amt.mul(95).div(100),path))[1]; }catch(e){}
+    if(!arrival)arrival=raw.mul(95).div(100);
+  }
   $('sw_out').textContent=swapMode==='buy'?'+'+fmtT(arrival)+' SLML':'+'+fmtU18(arrival)+' USDT';
   $('sw_raw').textContent=swapMode==='buy'?fmtT(raw)+' SLML':fmtU18(raw)+' USDT';
   try{
@@ -981,28 +988,41 @@ function swapErrMsg(e){
   if(/approve race/i.test(s))return '授权状态异常：请先撤销旧授权（approve 0）再重试';
   return null;
 }
-/* 一键授权（链上现查 + 钱包确认 + 公共节点同步）：
- * 修复两处缺陷——①不再用内存缓存决定要不要授权（撤销/换设备/面板陈旧都能现查兜住）；
- * ②钱包节点拿到回执 ≠ 公共节点已同步（BSC 3s/块），轮询公共节点 allowance 直到覆盖本笔 */
+/* 公共节点视角的 allowance：授权是否已被「公共节点」看到（钱包节点看到≠公共节点看到） */
+function pubAllowance(tokenAddr,owner,spender){
+  return new ethers.Contract(tokenAddr,['function allowance(address,address) view returns (uint256)'],qp())
+    .allowance(owner,spender).catch(()=>null);
+}
+/* 一键授权：首判与同步都走【公共节点】视角（钱包节点读到的 Max 可能是残留态或未同步态） */
 async function ensureApprovalFor(spendToken,amt){
-  const allow=await callSafe(spendToken,'allowance',userAddress,CONFIG.contracts.router);
-  if(allow&&allow.gte(amt))return true;
+  const chkAddr=swapMode==='buy'?CONFIG.contracts.usdt:CONFIG.contracts.token;
+  let allow=await pubAllowance(chkAddr,userAddress,CONFIG.contracts.router);
+  if(allow===null)allow=await callSafe(spendToken,'allowance',userAddress,CONFIG.contracts.router);
+  if(allow&&allow.gte(amt)){
+    // 已有授权：等公共节点也确认到位再返回，避免下一步 eth_call 读到 0
+    for(let i=0;i<8;i++){
+      const a=await pubAllowance(chkAddr,userAddress,CONFIG.contracts.router);
+      if(a&&a.gte(amt))return true;
+      await new Promise(r=>setTimeout(r,1000));
+    }
+  }
   setSwapStage('等待授权…',true);
   let txA;
   if(spendToken===usdtC){
     txA=await usdtC.connect(signer).approve(CONFIG.contracts.router,ethers.constants.MaxUint256,{gasLimit:100000});
   }else{
-    // N8：SLML 有 approve 竞态保护 → increaseAllowance 补足
+    // N8：SLML 有 approve 竞态保护 → increaseAllowance 补足（cur 也取公共节点视角，防旧值叠加溢出）
     let cur=BN.from(0);
-    try{ cur=await callSafe(tokenC,'allowance',userAddress,CONFIG.contracts.router); }catch(e){}
+    try{ cur=await pubAllowance(CONFIG.contracts.token,userAddress,CONFIG.contracts.router); }catch(e){}
+    if(!cur){ try{ cur=await callSafe(tokenC,'allowance',userAddress,CONFIG.contracts.router); }catch(e){} }
     txA=await tokenC.connect(signer).increaseAllowance(CONFIG.contracts.router,ethers.constants.MaxUint256.sub(cur),{gasLimit:100000});
   }
   setSwapStage('授权确认中…',true);
   const rcA=await waitReceipt(txA.hash);
   if(rcA.status!==1){ setSwapStage(null); toast('授权回滚','err',txA.hash); return false; }
   setSwapStage('授权链上同步中…',true);
-  for(let i=0;i<12;i++){
-    const a=await callSafe(spendToken,'allowance',userAddress,CONFIG.contracts.router);
+  for(let i=0;i<15;i++){
+    const a=await pubAllowance(chkAddr,userAddress,CONFIG.contracts.router);
     if(a&&a.gte(amt)){ setSwapStage('授权完成',true); return true; }
     await new Promise(r=>setTimeout(r,1000));
   }
@@ -1081,18 +1101,30 @@ async function doSwap(){
       if(preErr){
         const m=swapErrMsg(preErr);
         if(m&&!/价格已变动/.test(m)){
-          // 授权/余额类失败：现查 allowance，不足就补授权后继续（授权类错误不再一次判死）
+          // 授权/余额类失败：公共节点视角现查 allowance，不足就补授权；够了=节点滞后，等一轮再试
           if(attempt<3&&/TRANSFER_FROM_FAILED|授权|余额不足/i.test(m)){
-            const a=await callSafe(spendToken,'allowance',userAddress,CONFIG.contracts.router);
-            if(!a||a.lt(amt)){ if(!(await ensureApprovalFor(spendToken,amt)))return; continue; }
+            const a=await pubAllowance(swapMode==='buy'?CONFIG.contracts.usdt:CONFIG.contracts.token,userAddress,CONFIG.contracts.router);
+            if(!a||a.lt(amt)){
+              if(!(await ensureApprovalFor(spendToken,amt)))return;
+              continue;
+            }
+            await new Promise(r=>setTimeout(r,1500));
+            continue;
           }
           setSwapStage(null); toast(m,'err'); return;
         }
       }
-      // minOut 按【承诺量】设（链上实测：Pancake 路由用承诺量与 minOut 比较）；
-      // 末击把滑点放宽到 ≥5%，兜住薄池剧烈波动
       const slipEff=attempt===3?Math.max(swapSlip,5):swapSlip;
-      const minOut=rawQ.mul(1000-Math.round(slipEff*10)).div(1000);
+      // Pancake Supporting 变体只比 balanceAfter-balanceBefore（实收量），不看 getAmountsOut。
+      // 承诺量是「不含税」毛额：买只到 48.5%、卖只到 95%，用承诺量设 minOut 必然 INSUFFICIENT_OUTPUT_AMOUNT。
+      let arrivalQ=null;
+      if(swapMode==='buy'){
+        arrivalQ=rawQ.mul(485).div(1000);
+      }else{
+        try{ arrivalQ=(await routerPubC().getAmountsOut(amt.mul(95).div(100),path))[1]; }
+        catch(e){ arrivalQ=rawQ.mul(95).div(100); }
+      }
+      const minOut=arrivalQ.mul(1000-Math.round(slipEff*10)).div(1000);
       setSwapStage(attempt===1?'模拟交易中…':'重试模拟中…',true);
       // 关键：报价与估 gas 都走【公共节点】而非钱包节点——TP 等内置钱包的节点可能滞后/状态不同，
       // 旧价报价=每次必回滚；发送仍由钱包签名
@@ -1104,8 +1136,13 @@ async function doSwap(){
         const m=swapErrMsg(estErr);
         if(m&&/价格已变动/.test(m)){ if(attempt<3)continue; setSwapStage(null); toast('价格波动过大：请调高滑点（当前 '+swapSlip+'%）或稍后再试','err'); return; }
         if(attempt<3&&/TRANSFER_FROM_FAILED|授权|余额不足/i.test(m)){
-          const a=await callSafe(spendToken,'allowance',userAddress,CONFIG.contracts.router);
-          if(!a||a.lt(amt)){ if(!(await ensureApprovalFor(spendToken,amt)))return; continue; }
+          const a=await pubAllowance(swapMode==='buy'?CONFIG.contracts.usdt:CONFIG.contracts.token,userAddress,CONFIG.contracts.router);
+          if(!a||a.lt(amt)){
+            if(!(await ensureApprovalFor(spendToken,amt)))return;
+            continue;
+          }
+          await new Promise(r=>setTimeout(r,1500));  // 授权其实够 → 节点滞后，等一轮再试
+          continue;
         }
         setSwapStage(null); toast(m||'价格已变动或条件不满足，请重试','err'); return;
       }
