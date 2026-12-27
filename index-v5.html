@@ -1017,9 +1017,11 @@ async function doSwap(){
       const slipEff=attempt===3?Math.max(swapSlip,5):swapSlip;
       const minOut=rawQ.mul(1000-Math.round(slipEff*10)).div(1000);
       setSwapStage(attempt===1?'模拟交易中…':'重试模拟中…',true);
+      // 关键：estimateGas 走【公共节点】而非钱包节点——TP 等内置钱包的节点可能滞后/状态不同，
+      // 会误判回滚；发送仍由钱包签名
       let gasL=null, estErr=null;
       try{
-        gasL=await c.estimateGas.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline);
+        gasL=await routerC.estimateGas.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline);
       }catch(e){ estErr=e; }
       if(gasL===null){
         const m=swapErrMsg(estErr);
