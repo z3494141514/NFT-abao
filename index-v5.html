@@ -974,22 +974,7 @@ async function doSwap(){
       }catch(e){}
     }
     const path=swapMode==='buy'?[CONFIG.contracts.usdt,CONFIG.contracts.token]:[CONFIG.contracts.token,CONFIG.contracts.usdt];
-    setSwapStage('报价中…',true);
-    let rawQ=null;
-    try{ const ra=await routerC.getAmountsOut(amt,path); rawQ=ra[1]; }catch(e){}
-    if(!rawQ){ setSwapStage(null); toast('报价失败：池子未就绪或储备不足','err'); return; }
-    // N7：eth_call 预检——未开盘/白名单等硬性条件直接给出明确提示
-    let preErr=null;
-    try{
-      const data=ethers.utils.id('swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)').slice(0,10)+
-        ethers.utils.defaultAbiCoder.encode(['uint256','uint256','address[]','address','uint256'],[amt,0,path,userAddress,Math.floor(Date.now()/1000)+300]).slice(2);
-      await readProvider.call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
-    }catch(e){ preErr=e; }
-    if(preErr){
-      const m=swapErrMsg(preErr);
-      if(m&&!/价格已变动/.test(m)){ setSwapStage(null); toast(m,'err'); return; }
-    }
-    // 一键授权（像 TP：授权不足自动先授权，再交易）
+    // 一键授权（像 TP：授权不足自动先授权，再交易；只做一次）
     const need=swapMode==='buy'?swapApprovedU:swapApprovedT;
     if(!need||need.lt(amt)){
       setSwapStage('等待授权…',true);
@@ -1008,31 +993,56 @@ async function doSwap(){
       setSwapStage('授权完成',true);
       if(swapMode==='buy')swapApprovedU=ethers.constants.MaxUint256; else swapApprovedT=ethers.constants.MaxUint256;
     }
-    // minOut 按【承诺量】设（链上实测：Pancake 路由用承诺量与 minOut 比较；
-    // 到账恒为承诺量的 48.5%/95%，承诺量跌 1% ⇔ 实到跌 1%，保护成立）
-    const minOut=rawQ.mul(1000-Math.round(swapSlip*10)).div(1000);
     const deadline=Math.floor(Date.now()/1000)+300;
     const c=routerC.connect(signer);
-    setSwapStage('模拟交易中…',true);
-    let gasL=null;
-    try{
-      gasL=await c.estimateGas.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline);
-    }catch(e){ setSwapStage(null); toast(swapErrMsg(e)||'价格已变动或条件不满足，请重试','err'); return; }
-    setSwapStage('等待钱包确认…',true);
-    const gp=await readProvider.getGasPrice();
-    const tx=await c.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline,{gasLimit:gasL.mul(130).div(100),gasPrice:gp.mul(120).div(100)});
-    toast(swapMode==='buy'?'买入 · 已广播':'卖出 · 已广播','ok');
-    setSwapStage('等待交易确认…',true);
-    const rc=await waitReceipt(tx.hash);
-    if(rc.status===1){
-      setSwapStage('交易完成 ✓',false);
-      toast((swapMode==='buy'?'买入':'卖出')+' · 成功','ok',tx.hash);
-      setTimeout(()=>setSwapStage(null),1600);
-    }else{
-      setSwapStage(null);
-      toast((swapMode==='buy'?'买入':'卖出')+' · 回滚','err',tx.hash);
+    // 报价→模拟→发送：薄池价格每秒在动，失败自动用新报价重试（最多 3 击，末击放宽滑点到 ≥5%）
+    for(let attempt=1;attempt<=3;attempt++){
+      setSwapStage(attempt===1?'报价中…':('价格已变动，自动重试 '+attempt+'/3…'),true);
+      let rawQ=null;
+      try{ const ra=await routerC.getAmountsOut(amt,path); rawQ=ra[1]; }catch(e){}
+      if(!rawQ){ setSwapStage(null); toast('报价失败：池子未就绪或储备不足','err'); return; }
+      // N7：eth_call 预检——未开盘/白名单等硬性条件直接给出明确提示
+      let preErr=null;
+      try{
+        const data=ethers.utils.id('swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)').slice(0,10)+
+          ethers.utils.defaultAbiCoder.encode(['uint256','uint256','address[]','address','uint256'],[amt,0,path,userAddress,deadline]).slice(2);
+        await readProvider.call({from:userAddress,to:CONFIG.contracts.router,data,gasLimit:6000000});
+      }catch(e){ preErr=e; }
+      if(preErr){
+        const m=swapErrMsg(preErr);
+        if(m&&!/价格已变动/.test(m)){ setSwapStage(null); toast(m,'err'); return; }
+      }
+      // minOut 按【承诺量】设（链上实测：Pancake 路由用承诺量与 minOut 比较）；
+      // 末击把滑点放宽到 ≥5%，兜住薄池剧烈波动
+      const slipEff=attempt===3?Math.max(swapSlip,5):swapSlip;
+      const minOut=rawQ.mul(1000-Math.round(slipEff*10)).div(1000);
+      setSwapStage(attempt===1?'模拟交易中…':'重试模拟中…',true);
+      let gasL=null, estErr=null;
+      try{
+        gasL=await c.estimateGas.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline);
+      }catch(e){ estErr=e; }
+      if(gasL===null){
+        const m=swapErrMsg(estErr);
+        if(m&&/价格已变动/.test(m)){ if(attempt<3)continue; setSwapStage(null); toast('价格波动过大：请调高滑点（当前 '+swapSlip+'%）或稍后再试','err'); return; }
+        setSwapStage(null); toast(m||'价格已变动或条件不满足，请重试','err'); return;
+      }
+      setSwapStage('等待钱包确认…',true);
+      const gp=await readProvider.getGasPrice();
+      const tx=await c.swapExactTokensForTokensSupportingFeeOnTransferTokens(amt,minOut,path,userAddress,deadline,{gasLimit:gasL.mul(130).div(100),gasPrice:gp.mul(120).div(100)});
+      toast(swapMode==='buy'?'买入 · 已广播':'卖出 · 已广播','ok');
+      setSwapStage('等待交易确认…',true);
+      const rc=await waitReceipt(tx.hash);
+      if(rc.status===1){
+        setSwapStage('交易完成 ✓',false);
+        toast((swapMode==='buy'?'买入':'卖出')+' · 成功','ok',tx.hash);
+        setTimeout(()=>setSwapStage(null),1600);
+      }else{
+        setSwapStage(null);
+        toast((swapMode==='buy'?'买入':'卖出')+' · 回滚：价格波动或池子状态变化，请调高滑点后重试','err',tx.hash);
+      }
+      refreshAll(); refreshSwap();
+      return;
     }
-    refreshAll(); refreshSwap();
   }catch(e){ setSwapStage(null); toast('交易 · '+parseErr(e),'err'); }
 }
 let swapBusy=false;
